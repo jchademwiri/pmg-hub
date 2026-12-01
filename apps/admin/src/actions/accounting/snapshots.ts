@@ -116,7 +116,10 @@ export async function reopenMonth(
     return { error: 'Admin password is required.' };
   }
 
-  const configuredPassword = process.env.ADMIN_ACTION_PASSWORD || 'pmg@admin2026';
+  const configuredPassword = process.env.ADMIN_ACTION_PASSWORD;
+  if (!configuredPassword) {
+    return { error: 'ADMIN_ACTION_PASSWORD is not configured on the server.' };
+  }
   const expectedBuf = Buffer.from(configuredPassword);
   const actualBuf = Buffer.from(adminPassword);
 
@@ -135,8 +138,8 @@ export async function reopenMonth(
       return { error: 'This month is not currently closed.' };
     }
 
-    await deleteSnapshot(period);
     await reopenPeriod(period);
+    await deleteSnapshot(period);
 
     revalidatePath('/dashboard');
     revalidatePath('/insights/snapshots');

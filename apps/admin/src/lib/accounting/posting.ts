@@ -477,12 +477,11 @@ export async function postInvoiceIssueJournalEntry(data: {
     if (amount <= 0) return { error: 'Invoice amount must be positive.' };
 
     const period = date.slice(0, 7);
-    let p = await ensureOpenPeriod(period, data.tx);
-    if (p.status === 'locked')
-      return { error: `Accounting period ${period} is permanently locked.` };
-    if (p.status === 'closed') {
-      await reopenPeriod(period, data.tx);
-      p = await ensureOpenPeriod(period, data.tx);
+    const p = await ensureOpenPeriod(period, data.tx);
+    if (p.status !== 'open') {
+      return {
+        error: `Accounting period ${period} is ${p.status}. Reopen the period explicitly before posting.`,
+      };
     }
 
     const db = data.tx || getDb();
@@ -543,7 +542,13 @@ export async function postInvoiceIssueJournalEntry(data: {
       });
 
       if (isVatActive && vatOutput) {
-        const netRevenue = subtotal != null ? subtotal : amount - (vatAmount || 0);
+        const vatNum = Number((vatAmount || 0).toFixed(2));
+        const netRevenue = Number((amount - vatNum).toFixed(2));
+        if (Math.abs(amount - (netRevenue + vatNum)) >= 0.01) {
+          throw new Error(
+            `Invoice journal does not balance: AR (${amount.toFixed(2)}) != Revenue (${netRevenue.toFixed(2)}) + VAT (${vatNum.toFixed(2)})`,
+          );
+        }
         // Cr Sales Revenue (Net Excl. VAT)
         await tx.insert(journalLines).values({
           id: randomUUID(),
@@ -1042,9 +1047,10 @@ export async function postExpenseJournalEntry(data: {
  */
 export async function voidExpenseJournalEntries(
   expenseId: string,
+  externalTx?: any,
 ): Promise<{ error?: string; voidedCount?: number }> {
   try {
-    const db = getDb();
+    const db = externalTx || getDb();
 
     const entries = await db
       .select({ id: journalEntries.id, status: journalEntries.status })
@@ -1057,12 +1063,12 @@ export async function voidExpenseJournalEntries(
         ),
       );
 
-    const toVoid = entries.filter((e) => e.status !== 'void');
+    const toVoid = entries.filter((e: any) => e.status !== 'void');
 
     if (toVoid.length === 0) return { voidedCount: 0 };
 
     const now = new Date();
-    await db.transaction(async (tx) => {
+    const runVoid = async (tx: any) => {
       for (const entry of toVoid) {
         await tx
           .update(journalEntries)
@@ -1075,7 +1081,13 @@ export async function voidExpenseJournalEntries(
           })
           .where(eq(journalEntries.id, entry.id));
       }
-    });
+    };
+
+    if (externalTx) {
+      await runVoid(externalTx);
+    } else {
+      await db.transaction(runVoid);
+    }
 
     return { voidedCount: toVoid.length };
   } catch (err) {
@@ -1099,19 +1111,40 @@ export async function updateExpenseJournalEntry(data: {
   category: string;
   description?: string;
   divisionId: string;
+  tx?: any;
 }): Promise<{ error?: string }> {
-  await voidExpenseJournalEntries(data.expenseId);
+  const run = async (tx: any) => {
+    const voidRes = await voidExpenseJournalEntries(data.expenseId, tx);
+    if (voidRes.error) {
+      throw new Error(voidRes.error);
+    }
 
-  const result = await postExpenseJournalEntry({
-    expenseId: data.expenseId,
-    amount: data.newAmount,
-    date: data.date,
-    category: data.category,
-    description: data.description,
-    divisionId: data.divisionId,
-  });
+    const postRes = await postExpenseJournalEntry({
+      expenseId: data.expenseId,
+      amount: data.newAmount,
+      date: data.date,
+      category: data.category,
+      description: data.description,
+      divisionId: data.divisionId,
+      tx,
+    });
+    if (postRes.error) {
+      throw new Error(postRes.error);
+    }
+  };
 
-  return { error: result.error };
+  try {
+    if (data.tx) {
+      await run(data.tx);
+    } else {
+      await getDb().transaction(run);
+    }
+    return {};
+  } catch (err) {
+    return {
+      error: err instanceof Error ? err.message : 'Failed to update expense journal entry.',
+    };
+  }
 }
 
 // ── Catch-Up Posting for Historical Unposted Expenses ────────────────────────
@@ -1333,6 +1366,7 @@ export async function postAssetPurchaseJournalEntry(data: {
   cost: number;
   date: string;
   divisionId?: string;
+  bankAccountCode?: BankAccountCode;
 }): Promise<{ error?: string; entryId?: string; accountCode?: string }> {
   try {
     const { assetId, name, cost, date } = data;
@@ -1370,13 +1404,14 @@ export async function postAssetPurchaseJournalEntry(data: {
       ])
       .onConflictDoNothing({ target: chartAccounts.code });
 
-    const accountMap = await getAccountsByCode([BANK_ACCOUNT_CODE, debitCode], db);
-    const bankAccount = accountMap.get(BANK_ACCOUNT_CODE);
+    const creditBankCode = data.bankAccountCode ?? BANK_ACCOUNT_CODE;
+    const accountMap = await getAccountsByCode([creditBankCode, debitCode], db);
+    const bankAccount = accountMap.get(creditBankCode);
     const debitAccount = accountMap.get(debitCode);
 
     if (!bankAccount || !debitAccount) {
       return {
-        error: `Required chart accounts not found (${BANK_ACCOUNT_CODE}, ${debitCode}).`,
+        error: `Required chart accounts not found (${creditBankCode}, ${debitCode}).`,
       };
     }
 
