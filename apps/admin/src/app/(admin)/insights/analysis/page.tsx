@@ -117,7 +117,17 @@ export default async function AnalysisPage(props: { searchParams: Promise<{ year
     overviewResult.status === 'fulfilled'
       ? overviewResult.value
       : {
-          ytd: { currentRevenue: 0, priorRevenue: 0, growthRatePercent: 0 },
+          ytd: {
+            currentRevenue: 0,
+            priorRevenue: 0,
+            growthRatePercent: 0,
+            currentCashCollected: 0,
+            priorCashCollected: 0,
+            collectionRate: 0,
+            currentExpenses: 0,
+            operatingProfit: 0,
+            operatingMarginPercent: 0,
+          },
           averages: { currentAvgInvoice: 0, priorAvgInvoice: 0, currentAvgTransaction: 0 },
           pipeline: { outstandingAR: 0, pendingQuotes: 0, acceptedQuotes: 0, totalPotential: 0 },
         };
@@ -214,6 +224,25 @@ export default async function AnalysisPage(props: { searchParams: Promise<{ year
                 currentYear={selectedYear}
                 currentMonth={month + 1}
                 sastYear={year}
+              />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>3-Year Cash Collected Trend</CardTitle>
+              <CardDescription>
+                Monthly cash collected (payments received) overlaid across financial years.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="h-[400px]">
+              <RevenueTrendChart
+                data={monthlyCashCollected}
+                currentYear={selectedYear}
+                currentMonth={month + 1}
+                sastYear={year}
+                yAxisLabel="Cash Collected (ZAR)"
+                primaryColor="#3b82f6"
               />
             </CardContent>
           </Card>

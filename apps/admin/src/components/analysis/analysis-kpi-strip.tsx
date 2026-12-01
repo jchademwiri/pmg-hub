@@ -2,11 +2,21 @@
 
 import { BillingKpiCard } from '@/components/billing/billing-kpi-card';
 import { formatZAR } from '@/lib/format';
-import { TrendingUp, TrendingDown, Minus, Receipt, ArrowDownLeft, Sparkles } from 'lucide-react';
+import { TrendingUp, TrendingDown, Minus, Wallet, PiggyBank, FileClock } from 'lucide-react';
 
 export interface AnalysisKpiData {
-  ytd: { currentRevenue: number; priorRevenue: number; growthRatePercent: number };
-  averages: {
+  ytd: {
+    currentRevenue: number;
+    priorRevenue: number;
+    growthRatePercent: number;
+    currentCashCollected?: number;
+    priorCashCollected?: number;
+    collectionRate?: number;
+    currentExpenses?: number;
+    operatingProfit?: number;
+    operatingMarginPercent?: number;
+  };
+  averages?: {
     currentAvgInvoice: number;
     priorAvgInvoice: number;
     invoiceMomGrowth?: number;
@@ -14,7 +24,12 @@ export interface AnalysisKpiData {
     priorAvgTransaction?: number;
     transactionMomGrowth?: number;
   };
-  pipeline: { totalPotential: number };
+  pipeline: {
+    outstandingAR?: number;
+    pendingQuotes?: number;
+    acceptedQuotes?: number;
+    totalPotential: number;
+  };
 }
 
 export interface AnalysisKpiStripProps {
@@ -26,67 +41,83 @@ export function AnalysisKpiStrip({ overview, data }: AnalysisKpiStripProps) {
   const ov = overview ?? data;
   if (!ov) return null;
 
-  const { growthRatePercent } = ov.ytd;
+  const {
+    currentRevenue,
+    priorRevenue,
+    growthRatePercent,
+    currentCashCollected = 0,
+    priorCashCollected = 0,
+    collectionRate = currentRevenue > 0
+      ? Math.min(100, (currentCashCollected / currentRevenue) * 100)
+      : 0,
+    currentExpenses = 0,
+    operatingProfit = currentRevenue - currentExpenses,
+    operatingMarginPercent = currentRevenue > 0 ? (operatingProfit / currentRevenue) * 100 : 0,
+  } = ov.ytd;
 
-  let StatusIcon = Minus;
-  let statusText = 'STABLE';
-  let statusVariant: 'emerald' | 'rose' | 'blue' = 'blue';
+  let GrowthIcon = Minus;
+  let growthVariant: 'emerald' | 'rose' | 'blue' = 'blue';
 
   if (growthRatePercent >= 5) {
-    StatusIcon = TrendingUp;
-    statusText = 'GROWING';
-    statusVariant = 'emerald';
+    GrowthIcon = TrendingUp;
+    growthVariant = 'emerald';
   } else if (growthRatePercent <= -5) {
-    StatusIcon = TrendingDown;
-    statusText = 'DECLINING';
-    statusVariant = 'rose';
+    GrowthIcon = TrendingDown;
+    growthVariant = 'rose';
   }
 
-  const priorInv = ov.averages.priorAvgInvoice ?? 0;
-  const priorTx = ov.averages.priorAvgTransaction ?? 0;
+  const outstandingAR = ov.pipeline.outstandingAR ?? ov.pipeline.totalPotential;
+  const acceptedQuotes = ov.pipeline.acceptedQuotes ?? 0;
+  const pendingQuotes = ov.pipeline.pendingQuotes ?? 0;
 
   return (
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-      {/* 1. Growth Status */}
+      {/* 1. YTD Revenue (Accrual) */}
       <BillingKpiCard
-        title="Growth Status (YTD)"
-        value={statusText}
+        title="YTD Revenue (Accrual)"
+        value={formatZAR(currentRevenue)}
         badge={`${growthRatePercent > 0 ? '+' : ''}${growthRatePercent.toFixed(1)}% YoY`}
-        subtitle={<span>Annualized revenue trajectory</span>}
-        icon={StatusIcon}
-        variant={statusVariant}
-        tooltip="Year-over-year revenue growth performance"
+        subtitle={<span>vs {formatZAR(priorRevenue)} prior YTD</span>}
+        icon={GrowthIcon}
+        variant={growthVariant}
+        tooltip="Year-to-date accrual revenue (posted GL revenue post-cutover, net invoiced pre-cutover)"
       />
 
-      {/* 2. Avg Invoice */}
+      {/* 2. YTD Cash Collected */}
       <BillingKpiCard
-        title="Avg Invoice Value"
-        value={formatZAR(ov.averages.currentAvgInvoice)}
-        subtitle={<span>vs {formatZAR(priorInv)} prior month</span>}
-        icon={Receipt}
-        variant="emerald"
-        tooltip="Average billed amount per invoice issued"
-      />
-
-      {/* 3. Avg Transaction */}
-      <BillingKpiCard
-        title="Avg Transaction"
-        value={formatZAR(ov.averages.currentAvgTransaction)}
-        subtitle={<span>vs {formatZAR(priorTx)} prior month</span>}
-        icon={ArrowDownLeft}
+        title="YTD Cash Collected"
+        value={formatZAR(currentCashCollected)}
+        badge={`${collectionRate.toFixed(1)}% collected`}
+        subtitle={<span>vs {formatZAR(priorCashCollected)} prior YTD</span>}
+        icon={Wallet}
         variant="blue"
-        tooltip="Average cash received per client payment transaction"
+        tooltip="Year-to-date cash receipts collected from clients and collection rate vs accrual revenue"
       />
 
-      {/* 4. Potential Pipeline */}
+      {/* 3. YTD Operating Profit */}
       <BillingKpiCard
-        title="Potential Pipeline"
-        value={formatZAR(ov.pipeline.totalPotential)}
-        badge="Open pipeline"
-        subtitle={<span>Unbilled AR & accepted quotes</span>}
-        icon={Sparkles}
-        variant="violet"
-        tooltip="Total value of outstanding accounts receivable and accepted quotes"
+        title="YTD Operating Profit"
+        value={formatZAR(operatingProfit)}
+        badge={`${operatingMarginPercent.toFixed(1)}% margin`}
+        subtitle={<span>OpEx: {formatZAR(currentExpenses)}</span>}
+        icon={PiggyBank}
+        variant={operatingProfit >= 0 ? 'emerald' : 'rose'}
+        tooltip="Year-to-date accrual revenue minus operating expenses (excl. Director Remuneration & Tax)"
+      />
+
+      {/* 4. Outstanding AR */}
+      <BillingKpiCard
+        title="Outstanding AR"
+        value={formatZAR(outstandingAR)}
+        badge="Unpaid invoices"
+        subtitle={
+          <span>
+            Accepted quotes: {formatZAR(acceptedQuotes)} · Sent: {formatZAR(pendingQuotes)}
+          </span>
+        }
+        icon={FileClock}
+        variant={outstandingAR > 0 ? 'amber' : 'emerald'}
+        tooltip="Unpaid balance on issued, partially paid, and overdue invoices (separate from open quotes)"
       />
     </div>
   );
