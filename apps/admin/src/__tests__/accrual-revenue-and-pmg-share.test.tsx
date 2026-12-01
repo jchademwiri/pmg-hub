@@ -70,6 +70,70 @@ describe('Task 1: Accrual Revenue Migration & PMG Share (25%) Deprecation', () =
       expect(screen.getByText('Net Profit (Accrual)')).toBeInTheDocument();
       expect(screen.queryByText(/PMG Share/i)).not.toBeInTheDocument();
     });
+
+    it('blocks closing when bank reconciliation is incomplete and enables submit when all checks pass', async () => {
+      const { runPreCloseChecks } = await import('@/app/actions/snapshots');
+      vi.mocked(runPreCloseChecks).mockResolvedValueOnce({
+        uncategorizedExpenses: 0,
+        draftInvoices: 0,
+        incomeTotal: 5000,
+        expenseTotal: 699,
+        bankReconciled: false,
+        bankChequeStatus: 'missing',
+      });
+
+      const { unmount } = render(
+        <CloseMonthWizard
+          open={true}
+          onOpenChange={vi.fn()}
+          period="2026-11"
+          summary={{
+            revenue: 10150,
+            cashCollected: 5000,
+            expenses: 699,
+            pmgShare: 0,
+            profitPool: 9451,
+            collectionRate: 49.3,
+          }}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /Continue/i }));
+      const closeBtnBlocked = await screen.findByRole('button', { name: /Close November 2026/i });
+      expect(closeBtnBlocked).toBeDisabled();
+      expect(screen.getByText('Resolve all checks before closing')).toBeInTheDocument();
+      unmount();
+
+      vi.mocked(runPreCloseChecks).mockResolvedValueOnce({
+        uncategorizedExpenses: 0,
+        draftInvoices: 0,
+        incomeTotal: 5000,
+        expenseTotal: 699,
+        bankReconciled: true,
+        bankChequeStatus: 'reconciled',
+      });
+
+      render(
+        <CloseMonthWizard
+          open={true}
+          onOpenChange={vi.fn()}
+          period="2026-11"
+          summary={{
+            revenue: 10150,
+            cashCollected: 5000,
+            expenses: 699,
+            pmgShare: 0,
+            profitPool: 9451,
+            collectionRate: 49.3,
+          }}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /Continue/i }));
+      const closeBtnReady = await screen.findByRole('button', { name: /Close November 2026/i });
+      expect(closeBtnReady).not.toBeDisabled();
+      expect(screen.getByText('November 2026 is ready to close')).toBeInTheDocument();
+    });
   });
 
   describe('KpiGrid', () => {

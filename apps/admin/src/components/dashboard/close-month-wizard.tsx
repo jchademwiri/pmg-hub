@@ -73,8 +73,8 @@ export function CloseMonthWizard({ open, onOpenChange, period, summary }: CloseM
     ? checks.uncategorizedExpenses > 0 ||
       checks.draftInvoices > 0 ||
       (checks.incomeTotal === 0 && checks.expenseTotal === 0) ||
-      checks.bankReconciled === false
-    : false;
+      checks.bankReconciled !== true
+    : true;
 
   const loadChecks = async () => {
     if (checks) {
@@ -95,6 +95,7 @@ export function CloseMonthWizard({ open, onOpenChange, period, summary }: CloseM
   };
 
   const handleClose = () => {
+    if (!checks || hasWarnings) return;
     startTransition(async () => {
       const result = await closeMonth(period, { notes: notes || undefined });
       if ('error' in result) {
@@ -169,7 +170,7 @@ export function CloseMonthWizard({ open, onOpenChange, period, summary }: CloseM
               {checksLoading ? 'Checking' : 'Continue'}
             </Button>
           ) : (
-            <Button onClick={handleClose} disabled={isPending}>
+            <Button onClick={handleClose} disabled={isPending || !checks || hasWarnings}>
               {isPending ? (
                 <Loader2 data-icon="inline-start" className="animate-spin" />
               ) : (
@@ -284,8 +285,8 @@ function ChecksAndConfirm({
           label: 'Period has activity',
           detail:
             checks.incomeTotal > 0 || checks.expenseTotal > 0
-              ? `${formatZAR(checks.incomeTotal + checks.expenseTotal)} total activity.`
-              : 'No income or expenses were found for this period.',
+              ? `Cash receipts: ${formatZAR(checks.incomeTotal)} · Expenses: ${formatZAR(checks.expenseTotal)}`
+              : 'No cash receipts or expenses were found for this period.',
           passed: checks.incomeTotal > 0 || checks.expenseTotal > 0,
         },
       ]
@@ -293,15 +294,27 @@ function ChecksAndConfirm({
 
   return (
     <div className="flex flex-col gap-4">
-      <Alert variant={hasWarnings ? 'default' : 'default'}>
+      <Alert
+        className={cn(
+          hasWarnings
+            ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400 [&>svg]:text-amber-500'
+            : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 [&>svg]:text-emerald-500',
+        )}
+      >
         {hasWarnings ? <AlertTriangle className="size-4" /> : <CheckCircle2 className="size-4" />}
         <AlertTitle>
-          {hasWarnings ? 'Review warnings before closing' : `${periodLabel} is ready to close`}
+          {hasWarnings ? 'Resolve all checks before closing' : `${periodLabel} is ready to close`}
         </AlertTitle>
-        <AlertDescription>
+        <AlertDescription
+          className={cn(
+            hasWarnings
+              ? 'text-amber-700/90 dark:text-amber-300/90'
+              : 'text-emerald-700/90 dark:text-emerald-300/90',
+          )}
+        >
           {hasWarnings
-            ? 'You can still close the month, but these items may need follow-up.'
-            : 'The checks passed and the period can be locked.'}
+            ? 'All pre-close checks, including ISO 9001 Bank Reconciliation, must pass with zero warnings before this month can be locked.'
+            : 'All checks passed and the period is ready to be locked.'}
         </AlertDescription>
       </Alert>
 
@@ -309,7 +322,10 @@ function ChecksAndConfirm({
         {checkItems.map((item) => (
           <div
             key={item.label}
-            className="flex items-start gap-3 rounded-md border border-border p-3"
+            className={cn(
+              'flex items-start gap-3 rounded-md border p-3',
+              item.passed ? 'border-border' : 'border-amber-500/40 bg-amber-500/5',
+            )}
           >
             {item.passed ? (
               <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />
@@ -322,7 +338,7 @@ function ChecksAndConfirm({
                 {item.actionHref && item.actionLabel && (
                   <Link
                     href={item.actionHref}
-                    className="text-xs font-medium text-primary hover:underline shrink-0"
+                    className="text-xs font-medium text-amber-600 dark:text-amber-400 hover:underline shrink-0"
                   >
                     {item.actionLabel}
                   </Link>
