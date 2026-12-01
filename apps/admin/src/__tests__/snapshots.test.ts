@@ -44,9 +44,10 @@ function makeSnapshotRow(period: string, overrides: Partial<SnapshotRow> = {}): 
     id: crypto.randomUUID(),
     period,
     revenue: '100000.00',
+    cashCollected: '80000.00',
     expenses: '40000.00',
-    pmgShare: '20000.00',
-    profitPool: '40000.00',
+    pmgShare: '0.00',
+    profitPool: '60000.00',
     createdBy: null,
     status: 'locked',
     notes: null,
@@ -56,12 +57,13 @@ function makeSnapshotRow(period: string, overrides: Partial<SnapshotRow> = {}): 
   };
 }
 
-/** Compute the financial model summary from revenue and expenses */
-function computeSummary(revenue: number, expenses: number) {
+/** Compute the financial model summary from accrual revenue, expenses, and optional cash collected */
+function computeSummary(revenue: number, expenses: number, cashCollected = revenue) {
   const actualProfit = revenue - expenses;
-  const pmgShare = Math.max(0, actualProfit) * 0.25;
+  const pmgShare = 0;
   const profitPool = actualProfit;
-  return { revenue, expenses, pmgShare, profitPool };
+  const collectionRate = revenue > 0 ? Math.min(100, (cashCollected / revenue) * 100) : 0;
+  return { revenue, cashCollected, expenses, pmgShare, profitPool, collectionRate };
 }
 
 // ─── P1: getAllSnapshots ordering invariant ───────────────────────────────────
@@ -287,11 +289,7 @@ describe('P7: Period formatting produces correct month name and year', () => {
 // ─── P8: Financial model formula invariants ───────────────────────────────────
 
 describe('P8: Financial model formula invariants', () => {
-  it('P8: computeSummary satisfies the pmgShare/profitPool formula relationships - Validates: Requirements 6.4', () => {
-    // Feature: financial-snapshots, Property 8: Financial model formula invariants
-    // The salary/reinvest/reserve/flex distribution formulas were removed along
-    // with those columns (the app moved to a full accounting/billing system;
-    // pmg_share is the only active allocation) - only pmgShare/profitPool remain.
+  it('P8: computeSummary satisfies accrual profitPool and deprecated pmgShare=0 invariants - Validates: Requirements 6.4', () => {
     fc.assert(
       fc.property(
         fc.float({ min: 0, max: 1_000_000, noNaN: true }),
@@ -299,11 +297,9 @@ describe('P8: Financial model formula invariants', () => {
         (revenue, expenses) => {
           const s = computeSummary(revenue, expenses);
           const eps = 0.001;
-          const actualProfit = revenue - expenses;
-          const expectedPmgShare = Math.max(0, actualProfit) * 0.25;
-          const expectedProfitPool = actualProfit;
+          const expectedProfitPool = revenue - expenses;
 
-          expect(Math.abs(s.pmgShare - expectedPmgShare)).toBeLessThan(eps);
+          expect(s.pmgShare).toBe(0);
           expect(Math.abs(s.profitPool - expectedProfitPool)).toBeLessThan(eps);
         },
       ),

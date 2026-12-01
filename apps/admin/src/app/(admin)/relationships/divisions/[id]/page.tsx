@@ -70,7 +70,6 @@ export default async function DivisionDetailPage({
     invoiceEntries,
     quoteEntries,
     profitAndLossByDivision,
-    activeRates,
   ] = await Promise.all([
     getDivisionWithStatsById(id),
     getAllIncome(
@@ -94,7 +93,6 @@ export default async function DivisionDetailPage({
       { page: quotePage, pageSize: PAGE_SIZE },
     ),
     getProfitAndLossByDivision(period),
-    getActiveRates().catch(() => ({ pmg_share: 0.25 })),
   ]);
 
   if (!division) notFound();
@@ -113,7 +111,6 @@ export default async function DivisionDetailPage({
     distributionPercent: 0,
   };
 
-  const pmgShare = Math.max(0, pnl.netProfit) * activeRates.pmg_share;
   const operatingExpenses = pnl.totalExpenses - pnl.totalBadDebt;
 
   return (
@@ -122,7 +119,6 @@ export default async function DivisionDetailPage({
       period={period}
       availablePeriods={availablePeriods}
       pnl={pnl}
-      pmgShare={pmgShare}
       operatingExpenses={operatingExpenses}
       invoiceEntries={invoiceEntries}
       incomeEntries={incomeEntries}

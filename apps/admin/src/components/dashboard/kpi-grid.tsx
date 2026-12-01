@@ -199,7 +199,6 @@ type Props = {
   previousSummary: PeriodSummary | null;
   deltaLabel?: string;
   sparklineData?: { revenue: number; expenses: number }[];
-  pmgShareRate?: number;
 };
 
 export function KpiGrid({
@@ -208,21 +207,22 @@ export function KpiGrid({
   previousSummary,
   deltaLabel,
   sparklineData = [],
-  pmgShareRate = 0.25,
 }: Props) {
   const [showAll, setShowAll] = useState(false);
 
-  const pmgDelta: Delta =
+  const cashCollected = summary.cashCollected ?? 0;
+  const collectionRate =
+    summary.collectionRate ??
+    (summary.revenue > 0 ? Math.min(100, (cashCollected / summary.revenue) * 100) : 0);
+
+  const cashDelta: Delta =
     deltas?.revenue && previousSummary
-      ? { current: summary.pmgShare, previous: previousSummary.pmgShare }
+      ? { current: cashCollected, previous: previousSummary.cashCollected ?? 0 }
       : null;
 
   // Map monthly data splits for the Sparkline components
   const revenueTrends = sparklineData.map((d) => d.revenue);
   const expensesTrends = sparklineData.map((d) => d.expenses);
-  const pmgShareTrends = sparklineData.map(
-    (d) => Math.max(0, d.revenue - d.expenses) * pmgShareRate,
-  );
   const profitPoolTrends = sparklineData.map((d) => d.revenue - d.expenses);
 
   return (
@@ -271,11 +271,11 @@ export function KpiGrid({
         </div>
         <div className={`col-span-1 ${showAll ? 'block' : 'hidden lg:block'}`}>
           <KpiCard
-            label={`PMG Share (${Math.round(pmgShareRate * 100)}%)`}
-            value={summary.pmgShare}
-            delta={pmgDelta ?? undefined}
+            label="Cash Collected"
+            value={cashCollected}
+            subtitle={`${collectionRate.toFixed(1)}% collected`}
+            delta={cashDelta ?? undefined}
             deltaLabel={deltaLabel}
-            sparklineData={pmgShareTrends}
             sparklineColor="text-blue-500"
             textColorClass="text-blue-600"
           />

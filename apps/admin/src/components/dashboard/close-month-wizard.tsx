@@ -37,9 +37,11 @@ interface CloseMonthWizardProps {
   period: string;
   summary: {
     revenue: number;
+    cashCollected?: number;
     expenses: number;
-    pmgShare: number;
+    pmgShare?: number;
     profitPool: number;
+    collectionRate?: number;
   };
 }
 
@@ -194,7 +196,6 @@ function StepBadge({ active, done, label }: { active: boolean; done?: boolean; l
 function ReviewFigures({
   summary,
   isProfitable,
-  period,
   periodLabel,
 }: {
   summary: CloseMonthWizardProps['summary'];
@@ -202,19 +203,24 @@ function ReviewFigures({
   period: string;
   periodLabel: string;
 }) {
-  const isFy2027Plus = period >= '2027-03';
+  const cashCollected = summary.cashCollected ?? 0;
+  const collectionRate =
+    summary.collectionRate ??
+    (summary.revenue > 0 ? Math.min(100, (cashCollected / summary.revenue) * 100) : 0);
+
   return (
     <div className="flex flex-col gap-4">
       <div className="grid gap-3 sm:grid-cols-2">
-        <FigureTile label="Revenue" value={summary.revenue} tone="revenue" />
-        <FigureTile label="Expenses" value={summary.expenses} tone="expense" />
+        <FigureTile label="Revenue (Invoiced / Accrual)" value={summary.revenue} tone="revenue" />
+        <FigureTile label="Expenses (GL)" value={summary.expenses} tone="expense" />
         <FigureTile
-          label={isFy2027Plus ? 'Reserve / Tax Allocation' : 'PMG Share (25%)'}
-          value={summary.pmgShare}
+          label="Cash Collected"
+          value={cashCollected}
+          subtitle={`${collectionRate.toFixed(1)}% collected`}
           tone="share"
         />
         <FigureTile
-          label={isProfitable ? 'Total Profit' : 'Net Loss'}
+          label={isProfitable ? 'Net Profit (Accrual)' : 'Net Loss (Accrual)'}
           value={summary.profitPool}
           tone={isProfitable ? 'positive' : 'negative'}
         />
@@ -349,11 +355,13 @@ function ChecksAndConfirm({
 function FigureTile({
   label,
   value,
+  subtitle,
   tone = 'default',
   compact = false,
 }: {
   label: string;
   value: number;
+  subtitle?: string;
   tone?: AmountTone;
   compact?: boolean;
 }) {
@@ -369,6 +377,7 @@ function FigureTile({
       >
         {formatZAR(value)}
       </span>
+      {subtitle && <span className="text-xs text-muted-foreground">{subtitle}</span>}
     </div>
   );
 }

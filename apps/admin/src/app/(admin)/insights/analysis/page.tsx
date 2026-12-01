@@ -5,10 +5,10 @@ import {
   getAnalysisOverview,
   getThreeYearYoYComparison,
   getThreeYearMonthlyRevenue,
+  getThreeYearMonthlyCashCollected,
   getClientConcentration,
   getMonthlyFinancialsBreakdownForYear,
   getAllSnapshotsWithOpenMonths,
-  getActiveRates,
   getProfitAndLossByDivision,
   getOrganisationSettings,
 } from '@pmg/db';
@@ -65,12 +65,12 @@ export default async function AnalysisPage(props: { searchParams: Promise<{ year
     overviewResult,
     yoyComparisonResult,
     monthlyRevenueResult,
+    monthlyCashCollectedResult,
     clientConcentrationResult,
     momBreakdownResult,
     monthlyFinancialsResult,
     budgetChartResult,
     ledgerBalancesResult,
-    activeRatesResult,
     snapshotsResult,
     divisionPnlResult,
     orgSettingsResult,
@@ -78,12 +78,12 @@ export default async function AnalysisPage(props: { searchParams: Promise<{ year
     getAnalysisOverview(selectedYear, currentDateStr),
     getThreeYearYoYComparison(selectedYear),
     getThreeYearMonthlyRevenue(selectedYear),
+    getThreeYearMonthlyCashCollected(selectedYear),
     getClientConcentration(selectedYear),
     getMonthlyFinancialsBreakdownForYear(selectedYear),
     getMonthlyFinancialsSeriesForYear(selectedYear),
     getBudgetChartSeriesForYear(selectedYear),
     getLedgerBalances(),
-    getActiveRates(),
     getAllSnapshotsWithOpenMonths(),
     getProfitAndLossByDivision(undefined, fyStartDate, fyEndDate),
     getOrganisationSettings(),
@@ -94,6 +94,8 @@ export default async function AnalysisPage(props: { searchParams: Promise<{ year
     console.error('YoY comparison error:', yoyComparisonResult.reason);
   if (monthlyRevenueResult.status === 'rejected')
     console.error('Monthly revenue error:', monthlyRevenueResult.reason);
+  if (monthlyCashCollectedResult.status === 'rejected')
+    console.error('Monthly cash collected error:', monthlyCashCollectedResult.reason);
   if (clientConcentrationResult.status === 'rejected')
     console.error('Client concentration error:', clientConcentrationResult.reason);
   if (momBreakdownResult.status === 'rejected')
@@ -122,6 +124,8 @@ export default async function AnalysisPage(props: { searchParams: Promise<{ year
   const yoyComparison = yoyComparisonResult.status === 'fulfilled' ? yoyComparisonResult.value : [];
   const monthlyRevenue =
     monthlyRevenueResult.status === 'fulfilled' ? monthlyRevenueResult.value : [];
+  const monthlyCashCollected =
+    monthlyCashCollectedResult.status === 'fulfilled' ? monthlyCashCollectedResult.value : [];
   const clientConcentration =
     clientConcentrationResult.status === 'fulfilled' ? clientConcentrationResult.value : [];
   const momBreakdown = momBreakdownResult.status === 'fulfilled' ? momBreakdownResult.value : [];
@@ -130,10 +134,7 @@ export default async function AnalysisPage(props: { searchParams: Promise<{ year
     monthlyFinancialsResult.status === 'fulfilled' ? monthlyFinancialsResult.value : [];
   const totalRevenue = monthlyFinancials.reduce((sum, m) => sum + m.revenue, 0);
   const totalExpenses = monthlyFinancials.reduce((sum, m) => sum + m.expenses, 0);
-  const pmgShareRate =
-    activeRatesResult.status === 'fulfilled' ? (activeRatesResult.value?.pmg_share ?? 0.25) : 0.25;
   const totalProfitPool = totalRevenue - totalExpenses;
-  const totalPmgShare = Math.max(0, totalProfitPool) * pmgShareRate;
   const ledgerBalances =
     ledgerBalancesResult.status === 'fulfilled' ? ledgerBalancesResult.value : undefined;
   const snapshots = snapshotsResult.status === 'fulfilled' ? snapshotsResult.value : [];
@@ -203,12 +204,13 @@ export default async function AnalysisPage(props: { searchParams: Promise<{ year
             <CardHeader>
               <CardTitle>3-Year Revenue Trend</CardTitle>
               <CardDescription>
-                Monthly cash income overlaid across previous financial years.
+                Monthly accrual revenue (invoiced) overlaid across financial years.
               </CardDescription>
             </CardHeader>
-            <CardContent className="h-[400px]">
+            <CardContent className="h-[420px]">
               <RevenueTrendChart
                 data={monthlyRevenue}
+                cashData={monthlyCashCollected}
                 currentYear={selectedYear}
                 currentMonth={month + 1}
                 sastYear={year}
@@ -222,7 +224,7 @@ export default async function AnalysisPage(props: { searchParams: Promise<{ year
           <AnalysisProfitTab
             revenue={totalRevenue}
             expenses={totalExpenses}
-            pmgShare={totalPmgShare}
+            pmgShare={0}
             profitPool={totalProfitPool}
             ledgerBalances={ledgerBalances}
             monthlyFinancials={monthlyFinancials}

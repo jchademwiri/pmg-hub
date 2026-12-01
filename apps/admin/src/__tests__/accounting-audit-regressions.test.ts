@@ -81,7 +81,7 @@ vi.mock('@pmg/db', () => ({
   getReconciliationForPeriod: vi.fn(),
 }));
 
-import { postInvoiceIssueJournalEntry } from '@/lib/accounting/posting';
+import { postInvoiceIssueJournalEntry, postPaymentJournalEntries } from '@/lib/accounting/posting';
 import { updateChartAccount } from '@/actions/accounting/journals';
 import { reopenMonth } from '@/actions/accounting/snapshots';
 
@@ -153,5 +153,41 @@ describe('Accounting Audit Regressions (P0 & P1)', () => {
     } finally {
       if (prev !== undefined) process.env.ADMIN_ACTION_PASSWORD = prev;
     }
+  });
+
+  it('TASK-1: postPaymentJournalEntries creates only 1 JE (Dr 1010 / Cr 1100) and no automatic 1010 -> 1020 PMG Share transfer', async () => {
+    mockEnsureOpenPeriod.mockResolvedValue({ period: '2026-12', status: 'open' });
+    mockDb.select.mockImplementationOnce(() => ({
+      from: vi.fn().mockReturnValue({
+        where: vi.fn().mockResolvedValue([
+          { id: 'acc-1010', code: '1010', name: 'Business Cheque Account', type: 'asset' },
+          { id: 'acc-1020', code: '1020', name: 'Savings Account', type: 'asset' },
+          { id: 'acc-1100', code: '1100', name: 'Accounts Receivable', type: 'asset' },
+        ]),
+      }),
+    }));
+
+    const res = await postPaymentJournalEntries({
+      incomeId: 'inc-pmg-sunset',
+      amount: 5000,
+      date: '2026-12-01',
+      description: 'Payment for INV-001',
+      divisionId: 'div-1',
+    });
+
+    expect(res.error).toBeUndefined();
+    expect(res.entryIds).toHaveLength(1);
+    expect(insertedJournalLines).toHaveLength(2);
+    expect(insertedJournalLines[0]).toMatchObject({
+      accountId: 'acc-1010',
+      debit: '5000',
+      credit: null,
+    });
+    expect(insertedJournalLines[1]).toMatchObject({
+      accountId: 'acc-1100',
+      debit: null,
+      credit: '5000',
+    });
+    expect(insertedJournalLines.some((l) => l.accountId === 'acc-1020')).toBe(false);
   });
 });

@@ -84,7 +84,6 @@ interface DivisionDetailClientProps {
     marginPercent: number;
     distributionPercent: number;
   };
-  pmgShare: number;
   operatingExpenses: number;
   invoiceEntries: { data: InvoiceItem[]; total: number };
   incomeEntries: { data: IncomeRow[]; total: number };
@@ -104,7 +103,6 @@ export function DivisionDetailClient({
   period,
   availablePeriods,
   pnl,
-  pmgShare,
   operatingExpenses,
   invoiceEntries,
   incomeEntries,
@@ -291,17 +289,6 @@ export function DivisionDetailClient({
             </div>
             <span className="text-xl font-bold tabular-nums text-amber-400">
               {formatZAR(operatingExpenses)}
-            </span>
-          </div>
-
-          {/* PMG Share */}
-          <div className="rounded-lg border bg-card/40 p-4 flex flex-col justify-between gap-2 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-muted-foreground">PMG Share</span>
-              <span className="text-[10px] text-muted-foreground/80 font-mono">Holdback</span>
-            </div>
-            <span className="text-xl font-bold tabular-nums text-blue-400">
-              {formatZAR(pmgShare)}
             </span>
           </div>
 

@@ -37,9 +37,10 @@ interface FinanceOverviewClientProps {
   selectedPeriod: string;
   summary: {
     revenue: number;
+    cashCollected?: number;
     expenses: number;
-    pmgShare: number;
     profitPool: number;
+    collectionRate?: number;
   };
   liquidBalances?: {
     cheque: number;
@@ -113,7 +114,10 @@ export function FinanceOverviewClient({
         : 'no open AR';
 
   const totalLiquidCash = liquidBalances.cheque + liquidBalances.savings;
-  const pendingTransfer = Math.max(0, summary.pmgShare - liquidBalances.savings);
+  const cashCollected = summary.cashCollected ?? 0;
+  const collectionRate =
+    summary.collectionRate ??
+    (summary.revenue > 0 ? Math.min(100, (cashCollected / summary.revenue) * 100) : 0);
 
   return (
     <div className="flex flex-col gap-6">
@@ -121,7 +125,6 @@ export function FinanceOverviewClient({
         open={transferOpen}
         onOpenChange={setTransferOpen}
         accounts={liquidAccounts}
-        suggestedAmount={pendingTransfer}
       />
 
       {/* Period Selector & Controls Bar */}
@@ -249,11 +252,6 @@ export function FinanceOverviewClient({
                 : liquidBalances.savings < 25000
                   ? 'Warning (< R25,000 floor) · Physical cash in savings'
                   : 'All good (≥ R25,000 floor) · Physical cash in savings'}
-              {pendingTransfer > 0 && (
-                <span className="block text-[10px] text-amber-500 font-medium mt-0.5">
-                  ({formatZAR(pendingTransfer)} pending transfer from Cheque)
-                </span>
-              )}
             </p>
           </div>
 
@@ -404,20 +402,22 @@ export function FinanceOverviewClient({
           <p className="text-xs text-muted-foreground mt-1">1100 · {accountsReceivableLabel}</p>
         </div>
 
-        {/* PMG Share */}
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-5 hover:shadow-md transition-all duration-200">
+        {/* Cash Collected */}
+        <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-5 hover:shadow-md transition-all duration-200">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              PMG Share (25%)
+              Cash Collected
             </p>
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/10">
-              <PieChart className="h-4 w-4 text-emerald-600" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/10">
+              <PieChart className="h-4 w-4 text-blue-600" />
             </div>
           </div>
-          <p className="text-2xl font-bold mt-2 tabular-nums text-emerald-600 dark:text-emerald-400">
-            {formatZAR(summary.pmgShare)}
+          <p className="text-2xl font-bold mt-2 tabular-nums text-blue-600 dark:text-blue-400">
+            {formatZAR(cashCollected)}
           </p>
-          <p className="text-xs text-muted-foreground mt-1">25% profit allocation</p>
+          <p className="text-xs text-muted-foreground mt-1">
+            {collectionRate.toFixed(1)}% collection rate
+          </p>
         </div>
       </div>
 

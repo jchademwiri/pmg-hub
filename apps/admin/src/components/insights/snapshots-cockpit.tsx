@@ -107,16 +107,14 @@ export function SnapshotsCockpit({ snapshots }: SnapshotsCockpitProps) {
   const rows = useMemo<SnapshotView[]>(
     () =>
       snapshots.map((snapshot) => {
-        const cashIncome = toMoney(snapshot.income ?? snapshot.revenue);
-        const invoicedRevenue = snapshot.invoicedRevenue
-          ? toMoney(snapshot.invoicedRevenue)
-          : cashIncome;
+        const cashIncome = toMoney(snapshot.cashCollected ?? snapshot.income ?? '0');
+        const accrualRevenue = toMoney(snapshot.revenue);
         return {
           id: snapshot.id,
           period: snapshot.period,
           periodLabel: fmtMonthYear(snapshot.period),
           shortPeriodLabel: fmtMonthYear(snapshot.period, { short: true }),
-          revenue: invoicedRevenue,
+          revenue: accrualRevenue,
           income: cashIncome,
           expenses: toMoney(snapshot.expenses),
           pmgShare: toMoney(snapshot.pmgShare),
@@ -226,9 +224,11 @@ export function SnapshotsCockpit({ snapshots }: SnapshotsCockpitProps) {
       ),
     [fyRows],
   );
-  const netMarginPct = totals.income > 0 ? (totals.profitPool / totals.income) * 100 : 0;
-  const collectionEfficiency = totals.revenue > 0 ? (totals.income / totals.revenue) * 100 : 0;
-  const isFy2027Plus = fyStartPeriod >= '2027-03';
+  const netMarginPct = totals.revenue > 0 ? (totals.profitPool / totals.revenue) * 100 : 0;
+  const collectionEfficiency =
+    totals.revenue > 0 ? Math.min(100, (totals.income / totals.revenue) * 100) : 0;
+  const showPmgShareSummary = fyStartPeriod < '2026-12' && totals.pmgShare > 0;
+  const showPmgShareColumn = rows.some((r) => r.period < '2026-12' && r.pmgShare > 0);
 
   if (rows.length === 0) {
     return (
@@ -256,15 +256,15 @@ export function SnapshotsCockpit({ snapshots }: SnapshotsCockpitProps) {
             value={formatZAR(totals.revenue)}
             icon={TrendingUp}
             tone="revenue"
-            hint="Total invoiced gross revenue recognized in this financial year."
-            subtext="Invoiced billings"
+            hint="Total accrual revenue recognized in this financial year."
+            subtext="Accrual revenue"
           />
           <SummaryMetric
-            label="Total income"
+            label="Cash collected"
             value={formatZAR(totals.income)}
             icon={TrendingUp}
             tone="revenue"
-            hint="Total cash income received from clients during this financial year."
+            hint="Total cash receipts received from clients during this financial year."
             subtext={`${collectionEfficiency.toFixed(1)}% collection rate`}
           />
           <SummaryMetric
@@ -280,29 +280,27 @@ export function SnapshotsCockpit({ snapshots }: SnapshotsCockpitProps) {
             value={formatZAR(totals.profitPool)}
             icon={totals.profitPool >= 0 ? TrendingUp : TrendingDown}
             tone={totals.profitPool >= 0 ? 'positive' : 'negative'}
-            hint="Total Actual Profit (Income − Expenses)."
-            subtext="Cash net profit"
+            hint="Accrual Net Operating Profit (Revenue − Expenses)."
+            subtext="Accrual net profit"
           />
-          <SummaryMetric
-            label={isFy2027Plus ? 'Reserve / Tax Alloc.' : 'PMG Share'}
-            value={formatZAR(totals.pmgShare)}
-            icon={TrendingUp}
-            tone="share"
-            hint={
-              isFy2027Plus
-                ? 'FY2027/28+ retained reserve allocation (legacy PMG Share sunset to 0%).'
-                : 'PMG cross-divisional growth & investment reserve.'
-            }
-            subtext={isFy2027Plus ? 'FY2027/28 governance' : '25% reserve pool'}
-          />
+          {showPmgShareSummary && (
+            <SummaryMetric
+              label="PMG Share (Historical)"
+              value={formatZAR(totals.pmgShare)}
+              icon={TrendingUp}
+              tone="share"
+              hint="Historical PMG Share recorded prior to deprecation."
+              subtext="Historical reserve"
+            />
+          )}
           <SummaryMetric
             badge={`${netMarginPct.toFixed(0)}%`}
-            label="Distributable margin"
+            label="Operating margin"
             value={`${netMarginPct.toFixed(1)}%`}
             icon={Percent}
             tone={netMarginPct >= 0 ? 'positive' : 'negative'}
-            hint="Total Actual Profit (Income − Expenses) ÷ Income — actual net operating margin before PMG profit share distribution."
-            subtext="Margin on income"
+            hint="Accrual Operating Profit (Revenue − Expenses) ÷ Revenue."
+            subtext="Margin on revenue"
           />
         </div>
 
@@ -323,14 +321,16 @@ export function SnapshotsCockpit({ snapshots }: SnapshotsCockpitProps) {
                       Revenue
                     </TableHead>
                     <TableHead className="text-right font-semibold text-foreground py-4">
-                      Income
+                      Cash Collected
                     </TableHead>
                     <TableHead className="text-right font-semibold text-foreground py-4">
                       Expenses
                     </TableHead>
-                    <TableHead className="text-right font-semibold text-foreground py-4">
-                      {isFy2027Plus ? 'Reserve / Tax' : 'PMG Share'}
-                    </TableHead>
+                    {showPmgShareColumn && (
+                      <TableHead className="text-right font-semibold text-foreground py-4">
+                        PMG Share
+                      </TableHead>
+                    )}
                     <TableHead className="text-right font-semibold text-foreground py-4">
                       Profit/Loss
                     </TableHead>
@@ -392,9 +392,13 @@ export function SnapshotsCockpit({ snapshots }: SnapshotsCockpitProps) {
                           {formatZAR(row.expenses)}
                         </span>
                       </TableCell>
-                      <TableCell className="text-right tabular-nums py-4 font-medium">
-                        <span className={amountToneClass('share')}>{formatZAR(row.pmgShare)}</span>
-                      </TableCell>
+                      {showPmgShareColumn && (
+                        <TableCell className="text-right tabular-nums py-4 font-medium">
+                          <span className={amountToneClass('share')}>
+                            {row.period >= '2026-12' ? '—' : formatZAR(row.pmgShare)}
+                          </span>
+                        </TableCell>
+                      )}
                       <TableCell className="text-right tabular-nums py-4 font-semibold">
                         <span
                           className={amountToneClass(row.profitPool >= 0 ? 'positive' : 'negative')}
@@ -571,10 +575,15 @@ export function SnapshotsCockpit({ snapshots }: SnapshotsCockpitProps) {
           }}
           period={closingSnapshot.period}
           summary={{
-            revenue: closingSnapshot.income ?? closingSnapshot.revenue,
+            revenue: closingSnapshot.revenue,
+            cashCollected: closingSnapshot.income,
             expenses: closingSnapshot.expenses,
-            pmgShare: closingSnapshot.pmgShare,
+            pmgShare: 0,
             profitPool: closingSnapshot.profitPool,
+            collectionRate:
+              closingSnapshot.revenue > 0
+                ? Math.min(100, (closingSnapshot.income / closingSnapshot.revenue) * 100)
+                : 0,
           }}
         />
       )}

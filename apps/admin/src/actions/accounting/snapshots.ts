@@ -24,9 +24,11 @@ const periodSchema = z.string().regex(/^\d{4}-\d{2}$/);
 export async function getPeriodSummary(period: string): Promise<
   | {
       revenue: number;
+      cashCollected: number;
       expenses: number;
       pmgShare: number;
       profitPool: number;
+      collectionRate: number;
     }
   | { error: string }
 > {

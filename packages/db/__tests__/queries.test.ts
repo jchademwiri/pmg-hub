@@ -62,13 +62,13 @@ beforeEach(() => {
 
 describe('getTotalRevenue', () => {
   it("returns 0 when db returns [{ total: '0' }]", async () => {
-    mockChain([{ total: '0' }]);
+    mockExecute.mockResolvedValue({ rows: [{ total: '0' }] });
     const result = await getTotalRevenue();
     expect(result).toBe(0);
   });
 
   it('returns a number (not string) type', async () => {
-    mockChain([{ total: '1234.56' }]);
+    mockExecute.mockResolvedValue({ rows: [{ total: '1234.56' }] });
     const result = await getTotalRevenue();
     expect(typeof result).toBe('number');
   });
@@ -76,13 +76,13 @@ describe('getTotalRevenue', () => {
 
 describe('getTotalExpenses', () => {
   it("returns 0 when db returns [{ total: '0' }]", async () => {
-    mockChain([{ total: '0' }]);
+    mockExecute.mockResolvedValue({ rows: [{ total: '0' }] });
     const result = await getTotalExpenses();
     expect(result).toBe(0);
   });
 
   it('returns a number (not string) type', async () => {
-    mockChain([{ total: '500.00' }]);
+    mockExecute.mockResolvedValue({ rows: [{ total: '500.00' }] });
     const result = await getTotalExpenses();
     expect(typeof result).toBe('number');
   });
@@ -90,7 +90,7 @@ describe('getTotalExpenses', () => {
 
 describe('getRevenueByDivision', () => {
   it('returns [] when db returns []', async () => {
-    mockChain([]);
+    mockExecute.mockResolvedValue({ rows: [] });
     const result = await getRevenueByDivision();
     expect(result).toEqual([]);
   });
@@ -120,9 +120,10 @@ describe('getDivisionsWithStats', () => {
           id: '1',
           name: 'Division 1',
           isActive: true,
-          totalIncome: '1000',
+          totalRevenue: '1200',
+          totalCashCollected: '1000',
           totalExpenses: '500',
-          netProfit: '500',
+          netProfit: '700',
           leadCount: '10',
           paymentCount: '4',
           invoiceCount: '6',
@@ -135,9 +136,11 @@ describe('getDivisionsWithStats', () => {
         id: '1',
         name: 'Division 1',
         isActive: true,
+        totalRevenue: 1200,
+        totalCashCollected: 1000,
         totalIncome: 1000,
         totalExpenses: 500,
-        netProfit: 500,
+        netProfit: 700,
         leadCount: 10,
         paymentCount: 4,
         invoiceCount: 6,
@@ -160,9 +163,10 @@ describe('getDivisionWithStatsById', () => {
           id: '1',
           name: 'Division 1',
           isActive: true,
-          totalIncome: '1000',
+          totalRevenue: '1200',
+          totalCashCollected: '1000',
           totalExpenses: '500',
-          netProfit: '500',
+          netProfit: '700',
           leadCount: '10',
           paymentCount: '4',
           invoiceCount: '6',
@@ -174,9 +178,11 @@ describe('getDivisionWithStatsById', () => {
       id: '1',
       name: 'Division 1',
       isActive: true,
+      totalRevenue: 1200,
+      totalCashCollected: 1000,
       totalIncome: 1000,
       totalExpenses: 500,
-      netProfit: 500,
+      netProfit: 700,
       leadCount: 10,
       paymentCount: 4,
       invoiceCount: 6,
@@ -199,7 +205,7 @@ describe('Property-based tests for query utilities', () => {
         }),
         async (amounts) => {
           const expectedSum = amounts.reduce((a, b) => a + b, 0);
-          mockChain([{ total: String(expectedSum) }]);
+          mockExecute.mockResolvedValue({ rows: [{ total: String(expectedSum) }] });
           const result = await getTotalRevenue();
           expect(typeof result).toBe('number');
           expect(result).toBe(expectedSum);
@@ -219,7 +225,7 @@ describe('Property-based tests for query utilities', () => {
         }),
         async (amounts) => {
           const expectedSum = amounts.reduce((a, b) => a + b, 0);
-          mockChain([{ total: String(expectedSum) }]);
+          mockExecute.mockResolvedValue({ rows: [{ total: String(expectedSum) }] });
           const result = await getTotalExpenses();
           expect(typeof result).toBe('number');
           expect(result).toBe(expectedSum);
@@ -241,17 +247,18 @@ describe('Property-based tests for query utilities', () => {
           { minLength: 1, maxLength: 10 },
         ),
         async (rows) => {
-          const dbRows = rows.map((r) => ({
+          const dbRows = rows.map((r, idx) => ({
+            divisionId: `div-${idx}`,
             divisionName: r.divisionName,
             total: String(r.total),
           }));
-          mockChain(dbRows);
+          mockExecute.mockResolvedValue({ rows: dbRows });
           const result = await getRevenueByDivision();
           expect(result).toHaveLength(rows.length);
           result.forEach((row, i) => {
             expect(typeof row.total).toBe('number');
-            expect(row.divisionName).toBe(rows[i].divisionName);
-            expect(row.total).toBe(rows[i].total);
+            expect(row.divisionName).toBe(rows[i]!.divisionName);
+            expect(row.total).toBe(rows[i]!.total);
           });
         },
       ),
@@ -280,8 +287,8 @@ describe('Property-based tests for query utilities', () => {
           expect(result).toHaveLength(rows.length);
           result.forEach((row, i) => {
             expect(typeof row.count).toBe('number');
-            expect(row.status).toBe(rows[i].status);
-            expect(row.count).toBe(rows[i].count);
+            expect(row.status).toBe(rows[i]!.status);
+            expect(row.count).toBe(rows[i]!.count);
           });
         },
       ),
@@ -303,15 +310,16 @@ describe('Property-based tests for query utilities', () => {
         async (rows) => {
           // Sort descending to simulate DB ordering
           const sorted = [...rows].sort((a, b) => b.total - a.total);
-          const dbRows = sorted.map((r) => ({
+          const dbRows = sorted.map((r, idx) => ({
+            divisionId: `div-${idx}`,
             divisionName: r.divisionName,
             total: String(r.total),
           }));
-          mockChain(dbRows);
+          mockExecute.mockResolvedValue({ rows: dbRows });
           const result = await getRevenueByDivision();
           expect(result.length).toBeGreaterThan(0);
           const maxTotal = Math.max(...result.map((r) => r.total));
-          expect(result[0].total).toBe(maxTotal);
+          expect(result[0]!.total).toBe(maxTotal);
         },
       ),
       { numRuns: 100 },

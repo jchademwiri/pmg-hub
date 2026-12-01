@@ -17,9 +17,11 @@ export default function CloseMonthButton({ period }: CloseMonthButtonProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [summary, setSummary] = useState<{
     revenue: number;
+    cashCollected: number;
     expenses: number;
-    pmgShare: number;
+    pmgShare?: number;
     profitPool: number;
+    collectionRate: number;
   } | null>(null);
   const periodLabel = fmtMonthYear(period);
 
