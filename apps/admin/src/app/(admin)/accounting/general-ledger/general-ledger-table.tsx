@@ -38,7 +38,12 @@ export function GeneralLedgerTable({ entries }: GeneralLedgerTableProps) {
           </TableHeader>
           <TableBody>
             {entries.map((row, i) => {
-              const movement = row.debit - row.credit;
+              const isCreditNormal =
+                row.accountType === 'liability' ||
+                row.accountType === 'equity' ||
+                row.accountType === 'revenue';
+              const movement = isCreditNormal ? row.credit - row.debit : row.debit - row.credit;
+              const sideLabel = row.debit > row.credit ? 'Dr' : 'Cr';
               return (
                 <TableRow key={`${row.id}-${i}`}>
                   <TableCell className="text-sm">{fmtDate(row.entryDate)}</TableCell>
@@ -60,8 +65,11 @@ export function GeneralLedgerTable({ entries }: GeneralLedgerTableProps) {
                   <TableCell className="text-right text-sm">
                     {row.credit > 0 ? formatZAR(row.credit) : '-'}
                   </TableCell>
-                  <TableCell className="text-right text-sm font-medium">
+                  <TableCell className="text-right text-sm font-medium tabular-nums">
                     {formatZAR(movement)}
+                    {movement !== 0 && (
+                      <span className="ml-1 text-xs text-muted-foreground">{sideLabel}</span>
+                    )}
                   </TableCell>
                 </TableRow>
               );

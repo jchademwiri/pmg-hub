@@ -14,6 +14,7 @@ import {
   and,
   inArray,
   paymentAllocations,
+  creditApplications,
   sql,
   getInvoiceById,
   addDays,
@@ -398,17 +399,19 @@ export async function updateInvoice(
 
     if (!existingRow) return { error: 'Invoice not found.' };
 
-    // If an issued/overdue invoice's total or date changed, void the old AR entry and repost
+    // If an issued/overdue/partially_paid invoice's total or date changed, void the old AR entry and repost
     const totalChanged = existingRow.total !== String(total.toFixed(2));
     const dateChanged = existingRow.invoiceDate !== invoiceDate;
     if (
-      (existingRow.status === 'issued' || existingRow.status === 'overdue') &&
+      (existingRow.status === 'issued' ||
+        existingRow.status === 'overdue' ||
+        existingRow.status === 'partially_paid') &&
       (totalChanged || dateChanged)
     ) {
       const journalResult = await updateInvoiceJournalEntry({
         invoiceId: id,
         newAmount: total,
-        subtotal,
+        subtotal: Number((subtotal - discountAmount).toFixed(2)),
         vatAmount,
         vatEnabled: Boolean(vatEnabled),
         date: invoiceDate,
@@ -608,6 +611,7 @@ export async function issueInvoiceInternal(id: string): Promise<{ error?: string
           status: invoices.status,
           total: invoices.total,
           subtotal: invoices.subtotal,
+          discountAmount: invoices.discountAmount,
           vatAmount: invoices.vatAmount,
           vatEnabled: invoices.vatEnabled,
           invoiceDate: invoices.invoiceDate,
@@ -634,10 +638,12 @@ export async function issueInvoiceInternal(id: string): Promise<{ error?: string
 
       // Auto-post: Dr AR (1100) / Cr Revenue (4010) + Cr VAT Output (2150) if enabled
       // — within the same transaction so if the journal entry fails, the status update is rolled back
+      const netSubtotal =
+        parseFloat(invoiceLocked.subtotal) - parseFloat(invoiceLocked.discountAmount || '0');
       const journalResult = await postInvoiceIssueJournalEntry({
         invoiceId: id,
         amount: parseFloat(invoiceLocked.total),
-        subtotal: parseFloat(invoiceLocked.subtotal),
+        subtotal: Number(netSubtotal.toFixed(2)),
         vatAmount: parseFloat(invoiceLocked.vatAmount || '0'),
         vatEnabled: Boolean(invoiceLocked.vatEnabled),
         date: invoiceLocked.invoiceDate,
@@ -1012,14 +1018,6 @@ export async function writeOffInvoice(id: string, reason: string): Promise<{ err
     }
 
     await db.transaction(async (tx) => {
-      // Calculate total allocations within the transaction to prevent stale reads
-      const [sumAgg] = await tx
-        .select({ sum: sql<string>`coalesce(sum(${paymentAllocations.amount}), 0)` })
-        .from(paymentAllocations)
-        .where(eq(paymentAllocations.invoiceId, id));
-
-      const totalAllocated = parseFloat(sumAgg?.sum ?? '0');
-
       const [invoice] = await tx
         .select({
           id: invoices.id,
@@ -1029,7 +1027,22 @@ export async function writeOffInvoice(id: string, reason: string): Promise<{ err
           divisionId: invoices.divisionId,
         })
         .from(invoices)
-        .where(eq(invoices.id, id));
+        .where(eq(invoices.id, id))
+        .for('update');
+
+      // Calculate combined payment + credit allocations within the transaction
+      const [[sumAgg], [creditAgg]] = await Promise.all([
+        tx
+          .select({ sum: sql<string>`coalesce(sum(${paymentAllocations.amount}), 0)` })
+          .from(paymentAllocations)
+          .where(eq(paymentAllocations.invoiceId, id)),
+        tx
+          .select({ sum: sql<string>`coalesce(sum(${creditApplications.amount}), 0)` })
+          .from(creditApplications)
+          .where(eq(creditApplications.invoiceId, id)),
+      ]);
+
+      const totalAllocated = parseFloat(sumAgg?.sum ?? '0') + parseFloat(creditAgg?.sum ?? '0');
 
       if (!invoice) throw new Error('Invoice not found.');
       if (!['issued', 'overdue', 'partially_paid'].includes(invoice.status)) {
@@ -1142,12 +1155,18 @@ export async function restoreWriteOffInvoice(id: string): Promise<{ error?: stri
         throw new Error('Invoice is not written off.');
       }
 
-      const [sumAgg] = await tx
-        .select({ sum: sql<string>`coalesce(sum(${paymentAllocations.amount}), 0)` })
-        .from(paymentAllocations)
-        .where(eq(paymentAllocations.invoiceId, id));
+      const [[sumAgg], [creditAgg]] = await Promise.all([
+        tx
+          .select({ sum: sql<string>`coalesce(sum(${paymentAllocations.amount}), 0)` })
+          .from(paymentAllocations)
+          .where(eq(paymentAllocations.invoiceId, id)),
+        tx
+          .select({ sum: sql<string>`coalesce(sum(${creditApplications.amount}), 0)` })
+          .from(creditApplications)
+          .where(eq(creditApplications.invoiceId, id)),
+      ]);
 
-      const totalAllocated = parseFloat(sumAgg?.sum ?? '0');
+      const totalAllocated = parseFloat(sumAgg?.sum ?? '0') + parseFloat(creditAgg?.sum ?? '0');
       const invoiceTotal = parseFloat(invoice.total);
 
       let restoredStatus: 'paid' | 'partially_paid' | 'overdue' | 'issued';

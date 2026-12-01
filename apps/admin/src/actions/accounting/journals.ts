@@ -112,8 +112,10 @@ export async function updateChartAccount(
     const raw = {
       name: (formData.get('name') as string) || undefined,
       description: (formData.get('description') as string) || undefined,
-      isActive: formData.get('isActive') === 'on',
-      isPostingAccount: formData.get('isPostingAccount') === 'on',
+      isActive: formData.has('isActive') ? formData.get('isActive') === 'on' : undefined,
+      isPostingAccount: formData.has('isPostingAccount')
+        ? formData.get('isPostingAccount') === 'on'
+        : undefined,
     };
 
     const parsed = UpdateAccountSchema.safeParse({ ...raw, id });
@@ -122,7 +124,10 @@ export async function updateChartAccount(
     }
 
     const db = getDb();
-    const { id: accountId, ...updates } = parsed.data;
+    const { id: accountId, ...rawUpdates } = parsed.data;
+    const updates = Object.fromEntries(
+      Object.entries(rawUpdates).filter(([, value]) => value !== undefined),
+    );
 
     await db
       .update(chartAccounts)

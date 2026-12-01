@@ -13,7 +13,7 @@ import { invoices } from '../schema/billing';
 import { creditApplications } from '../schema/credits';
 import { income } from '../schema/income';
 import { getOrganisationSettings } from './billing';
-import { eq, and, desc, asc, sql, inArray } from 'drizzle-orm';
+import { eq, ne, and, desc, asc, sql, inArray } from 'drizzle-orm';
 
 // ── Chart of Accounts ─────────────────────────────────────────────────────────
 
@@ -839,19 +839,16 @@ export type BalanceSheetResult = {
 export async function getBalanceSheet(
   period?: string,
   divisionId?: string,
-  startDate?: string,
+  _startDate?: string,
   endDate?: string,
 ): Promise<BalanceSheetResult> {
+  // Balance Sheet is a point-in-time (cumulative) statement as of effectiveEnd.
+  // Never filter by a lower-bound startDate, which would drop prior-period balances.
   const range = resolvePeriodDateRange(period);
-  const effectiveStart = startDate || range.startDate;
   const effectiveEnd = endDate || range.endDate;
 
   const entryConditions = [eq(journalEntries.status, 'posted')];
-  if (period && !period.endsWith('-FY') && !/^\d{4}-\d{2}$/.test(period)) {
-    entryConditions.push(eq(journalEntries.period, period));
-  }
   if (divisionId) entryConditions.push(eq(journalEntries.divisionId, divisionId));
-  if (effectiveStart) entryConditions.push(sql`${journalEntries.entryDate} >= ${effectiveStart}`);
   if (effectiveEnd) entryConditions.push(sql`${journalEntries.entryDate} <= ${effectiveEnd}`);
 
   const postedLineTotals = db
@@ -952,30 +949,111 @@ export async function getCashFlowStatement(
   startDate?: string,
   endDate?: string,
 ): Promise<CashFlowResult> {
-  const pnl = await getProfitAndLoss(period, divisionId, startDate, endDate);
-  const bs = await getBalanceSheet(period, divisionId, startDate, endDate);
-  const divPerf = await getProfitAndLossByDivision(period, startDate, endDate);
+  const range = resolvePeriodDateRange(period);
+  const effectiveStart = startDate || range.startDate;
+  const effectiveEnd = endDate || range.endDate;
+  const CASH_CODES = ['1010', '1020', '1030'];
 
-  const totalCashCollected = divPerf
-    .filter((d) => !divisionId || d.divisionId === divisionId)
-    .reduce((sum, d) => sum + d.totalIncome, 0);
-  const totalOperatingExpenses = pnl.totalExpenses;
+  const sumCashBalance = async (dateOp: '<' | '<=', cutoffDate?: string): Promise<number> => {
+    const conds = [eq(journalEntries.status, 'posted'), inArray(chartAccounts.code, CASH_CODES)];
+    if (divisionId) conds.push(eq(journalEntries.divisionId, divisionId));
+    if (cutoffDate) {
+      conds.push(
+        dateOp === '<'
+          ? sql`${journalEntries.entryDate} < ${cutoffDate}`
+          : sql`${journalEntries.entryDate} <= ${cutoffDate}`,
+      );
+    }
+    const [row] = await db
+      .select({
+        net: sql<string>`COALESCE(SUM(COALESCE(${journalLines.debit}::numeric, 0) - COALESCE(${journalLines.credit}::numeric, 0)), 0)`,
+      })
+      .from(journalLines)
+      .innerJoin(journalEntries, eq(journalLines.journalEntryId, journalEntries.id))
+      .innerJoin(chartAccounts, eq(journalLines.accountId, chartAccounts.id))
+      .where(and(...conds));
+    return Number(row?.net ?? 0);
+  };
+
+  const startingCashBalance = effectiveStart ? await sumCashBalance('<', effectiveStart) : 0;
+  const endingCashBalance = await sumCashBalance('<=', effectiveEnd);
+
+  const periodConds = [eq(journalEntries.status, 'posted')];
+  if (divisionId) periodConds.push(eq(journalEntries.divisionId, divisionId));
+  if (effectiveStart) periodConds.push(sql`${journalEntries.entryDate} >= ${effectiveStart}`);
+  if (effectiveEnd) periodConds.push(sql`${journalEntries.entryDate} <= ${effectiveEnd}`);
+
+  const lines = await db
+    .select({
+      entryId: journalLines.journalEntryId,
+      accountCode: chartAccounts.code,
+      debit: sql<string>`COALESCE(${journalLines.debit}::numeric, 0)`,
+      credit: sql<string>`COALESCE(${journalLines.credit}::numeric, 0)`,
+    })
+    .from(journalLines)
+    .innerJoin(
+      journalEntries,
+      and(eq(journalLines.journalEntryId, journalEntries.id), ...periodConds),
+    )
+    .innerJoin(chartAccounts, eq(journalLines.accountId, chartAccounts.id));
+
+  const byEntry = new Map<string, Array<{ code: string; netCash: number }>>();
+  for (const l of lines) {
+    const list = byEntry.get(l.entryId) ?? [];
+    list.push({ code: l.accountCode, netCash: Number(l.debit) - Number(l.credit) });
+    byEntry.set(l.entryId, list);
+  }
+
+  let cashReceipts = 0;
+  let cashOperatingPayments = 0;
+  let cashInvesting = 0;
+  let cashFinancing = 0;
+
+  for (const entryLines of byEntry.values()) {
+    const cashLines = entryLines.filter((l) => CASH_CODES.includes(l.code));
+    if (cashLines.length === 0) continue;
+    const cashDelta = cashLines.reduce((s, l) => s + l.netCash, 0);
+    if (Math.abs(cashDelta) < 0.005) continue; // Internal bank-to-bank transfer
+
+    const contraCodes = entryLines.filter((l) => !CASH_CODES.includes(l.code)).map((l) => l.code);
+    if (contraCodes.some((c) => c === '1500')) {
+      cashInvesting += cashDelta;
+    } else if (contraCodes.some((c) => c === '3010' || c === '3040' || c === '1250')) {
+      cashFinancing += cashDelta;
+    } else if (cashDelta > 0) {
+      cashReceipts += cashDelta;
+    } else {
+      cashOperatingPayments += cashDelta;
+    }
+  }
 
   const operatingActivities: CashFlowCategoryRow[] = [
-    { description: 'Cash Receipts from Customers / Sales Collections', amount: totalCashCollected },
-    { description: 'Cash Payments for Operating Expenses', amount: -totalOperatingExpenses },
+    {
+      description: 'Cash Receipts from Customers & Interest',
+      amount: Number(cashReceipts.toFixed(2)),
+    },
+    {
+      description: 'Cash Payments for Operating Expenses & Refunds',
+      amount: Number(cashOperatingPayments.toFixed(2)),
+    },
   ];
-
-  const netOperatingCashFlow = totalCashCollected - totalOperatingExpenses;
+  const netOperatingCashFlow = Number((cashReceipts + cashOperatingPayments).toFixed(2));
 
   const investingFinancingActivities: CashFlowCategoryRow[] = [];
-  const netInvestingFinancingCashFlow = 0;
-
-  const netCashIncrease = netOperatingCashFlow + netInvestingFinancingCashFlow;
-
-  const bankAccounts = bs.assets.filter((a) => a.accountCode.startsWith('10'));
-  const endingCashBalance = bankAccounts.reduce((sum, a) => sum + a.amount, 0);
-  const startingCashBalance = Math.max(0, endingCashBalance - netCashIncrease);
+  if (Math.abs(cashInvesting) >= 0.01) {
+    investingFinancingActivities.push({
+      description: 'Property, Plant & Equipment (Investing)',
+      amount: Number(cashInvesting.toFixed(2)),
+    });
+  }
+  if (Math.abs(cashFinancing) >= 0.01) {
+    investingFinancingActivities.push({
+      description: "Owner's Capital, Dividends & Director's Loan (Financing)",
+      amount: Number(cashFinancing.toFixed(2)),
+    });
+  }
+  const netInvestingFinancingCashFlow = Number((cashInvesting + cashFinancing).toFixed(2));
+  const netCashIncrease = Number((endingCashBalance - startingCashBalance).toFixed(2));
 
   return {
     operatingActivities,
@@ -983,8 +1061,8 @@ export async function getCashFlowStatement(
     investingFinancingActivities,
     netInvestingFinancingCashFlow,
     netCashIncrease,
-    startingCashBalance,
-    endingCashBalance,
+    startingCashBalance: Number(startingCashBalance.toFixed(2)),
+    endingCashBalance: Number(endingCashBalance.toFixed(2)),
   };
 }
 
@@ -1469,6 +1547,7 @@ export type GeneralLedgerRow = {
   accountId: string;
   accountCode: string;
   accountName: string;
+  accountType: string;
   debit: number;
   credit: number;
   lineDescription: string | null;
@@ -1518,6 +1597,7 @@ export async function getGeneralLedger({
       accountId: journalLines.accountId,
       accountCode: chartAccounts.code,
       accountName: chartAccounts.name,
+      accountType: chartAccounts.type,
       debit: sql<string>`COALESCE(${journalLines.debit}, '0')`,
       credit: sql<string>`COALESCE(${journalLines.credit}, '0')`,
       lineDescription: journalLines.description,
@@ -1698,7 +1778,7 @@ export async function lockPeriod(period: string, lockedBy: string, tx?: any) {
  */
 export async function reopenPeriod(period: string, tx?: any) {
   const client = tx || db;
-  await client
+  const updated = await client
     .update(accountingPeriods)
     .set({
       status: 'open',
@@ -1706,7 +1786,19 @@ export async function reopenPeriod(period: string, tx?: any) {
       closedBy: null,
       updatedAt: new Date(),
     })
-    .where(eq(accountingPeriods.period, period));
+    .where(and(eq(accountingPeriods.period, period), ne(accountingPeriods.status, 'locked')))
+    .returning({ id: accountingPeriods.id });
+
+  if (updated.length === 0) {
+    const [existing] = await client
+      .select({ status: accountingPeriods.status })
+      .from(accountingPeriods)
+      .where(eq(accountingPeriods.period, period))
+      .limit(1);
+    if (existing?.status === 'locked') {
+      throw new Error(`Accounting period ${period} is permanently locked and cannot be reopened.`);
+    }
+  }
 }
 
 export type UnpostedInvoiceReconciliationRow = {
