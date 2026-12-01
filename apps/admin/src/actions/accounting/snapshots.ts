@@ -229,9 +229,12 @@ export async function getSnapshotArSummary(
   }
 }
 
-export async function autoClosePreviousMonthIfNeeded(): Promise<void> {
+export async function autoClosePreviousMonthIfNeeded(): Promise<{
+  closed: string[];
+  skipped: Array<{ period: string; blockers: string[] }>;
+}> {
   const { year, month, day } = getSASTParts();
-  if (day < 5) return;
+  if (day < 5) return { closed: [], skipped: [] };
 
   const fyStartYear = month < 2 ? year - 1 : year;
   const prevDate = new Date(year, month - 1, 1);
@@ -239,7 +242,9 @@ export async function autoClosePreviousMonthIfNeeded(): Promise<void> {
   let cursor = new Date(fyStartYear, 2, 1); // Fiscal year start: March
   const end = new Date(prevDate.getFullYear(), prevDate.getMonth(), 1);
 
-  let closedAny = false;
+  const closed: string[] = [];
+  const skipped: Array<{ period: string; blockers: string[] }> = [];
+
   while (cursor <= end) {
     const period = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}`;
     const existing = await getSnapshotByPeriod(period);
@@ -248,6 +253,7 @@ export async function autoClosePreviousMonthIfNeeded(): Promise<void> {
         // Respect the same pre-close blockers as manual close (including Bank Reconciliation).
         const preClose = await evaluatePreCloseChecks(period);
         if (preClose.blockers.length > 0) {
+          skipped.push({ period, blockers: preClose.blockers });
           cursor.setMonth(cursor.getMonth() + 1);
           continue;
         }
@@ -257,7 +263,7 @@ export async function autoClosePreviousMonthIfNeeded(): Promise<void> {
         const summary = await getFinancialSummaryForPeriod(startExpr, endExpr);
         await insertSnapshot(period, summary, { createdBy: 'system' });
         await closePeriod(period, 'system');
-        closedAny = true;
+        closed.push(period);
       } catch {
         // Silent - individual auto-close failure should not break the cron job
       }
@@ -265,8 +271,118 @@ export async function autoClosePreviousMonthIfNeeded(): Promise<void> {
     cursor.setMonth(cursor.getMonth() + 1);
   }
 
-  if (closedAny) {
+  const apiKey = process.env.PMG_RESEND_API_KEY || process.env.RESEND_API_KEY;
+  if (skipped.length > 0 && apiKey) {
+    try {
+      const [
+        React,
+        { createEmailClient, DEFAULT_EMAIL_FROM, DEFAULT_REPLY_TO, DEFAULT_ADMIN_EMAIL },
+      ] = await Promise.all([import('react'), import('@pmg/emails')]);
+      const emailClient = createEmailClient({
+        apiKey,
+        from: DEFAULT_EMAIL_FROM,
+        adminEmail: DEFAULT_ADMIN_EMAIL,
+      });
+      const baseUrl = process.env.NEXT_PUBLIC_ADMIN_URL || 'https://admin.playhousemedia.co.za';
+      const todayKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const periodList = skipped.map((s) => s.period).join(', ');
+
+      const reactBody = React.createElement(
+        'div',
+        {
+          style: {
+            fontFamily: 'sans-serif',
+            maxWidth: '600px',
+            margin: '0 auto',
+            color: '#111827',
+          },
+        },
+        React.createElement(
+          'h2',
+          { style: { marginBottom: '8px' } },
+          'Month-End Auto-Close Skipped',
+        ),
+        React.createElement(
+          'p',
+          null,
+          'The scheduled month-end auto-close could not lock the following period(s) because required pre-close checks have not passed:',
+        ),
+        React.createElement(
+          'ul',
+          null,
+          skipped.map((s) =>
+            React.createElement(
+              'li',
+              { key: s.period, style: { marginBottom: '10px' } },
+              React.createElement('strong', null, s.period),
+              React.createElement(
+                'ul',
+                null,
+                s.blockers.map((b, idx) =>
+                  React.createElement('li', { key: `${s.period}-${idx}` }, b),
+                ),
+              ),
+            ),
+          ),
+        ),
+        React.createElement(
+          'p',
+          { style: { marginTop: '16px' } },
+          'Please complete your bank reconciliation and resolve any warnings, then close the month from the dashboard:',
+        ),
+        React.createElement(
+          'p',
+          null,
+          React.createElement(
+            'a',
+            {
+              href: `${baseUrl}/finance/banking`,
+              style: {
+                display: 'inline-block',
+                padding: '10px 16px',
+                backgroundColor: '#2563eb',
+                color: '#ffffff',
+                textDecoration: 'none',
+                borderRadius: '6px',
+                marginRight: '8px',
+              },
+            },
+            'Open Banking & Recon',
+          ),
+          React.createElement(
+            'a',
+            {
+              href: `${baseUrl}/dashboard`,
+              style: {
+                display: 'inline-block',
+                padding: '10px 16px',
+                backgroundColor: '#111827',
+                color: '#ffffff',
+                textDecoration: 'none',
+                borderRadius: '6px',
+              },
+            },
+            'Open Dashboard',
+          ),
+        ),
+      );
+
+      await emailClient({
+        to: DEFAULT_ADMIN_EMAIL,
+        replyTo: DEFAULT_REPLY_TO,
+        subject: `Action Required: Auto-close skipped for ${periodList}`,
+        react: reactBody,
+        idempotencyKey: `auto-close-skipped-${todayKey}-${skipped.map((s) => s.period).join('_')}`,
+      });
+    } catch (err) {
+      console.error('[autoClosePreviousMonthIfNeeded] Failed to send skipped-period email:', err);
+    }
+  }
+
+  if (closed.length > 0) {
     revalidatePath('/dashboard');
     revalidatePath('/insights/snapshots');
   }
+
+  return { closed, skipped };
 }

@@ -36,7 +36,20 @@ vi.mock('@pmg/db', () => ({
   }),
 }));
 
-import { closeMonth, reopenMonth } from '@/actions/accounting/snapshots';
+const mockSendEmail = vi.fn().mockResolvedValue({ data: { id: 'email-1' }, error: null });
+
+vi.mock('@pmg/emails', () => ({
+  createEmailClient: vi.fn(() => mockSendEmail),
+  DEFAULT_EMAIL_FROM: 'noreply@playhousemedia.co.za',
+  DEFAULT_REPLY_TO: 'info@playhousemedia.co.za',
+  DEFAULT_ADMIN_EMAIL: 'admin@playhousemedia.co.za',
+}));
+
+import {
+  closeMonth,
+  reopenMonth,
+  autoClosePreviousMonthIfNeeded,
+} from '@/actions/accounting/snapshots';
 import {
   getSnapshotByPeriod,
   getFinancialSummaryForPeriod,
@@ -188,6 +201,55 @@ describe('Accounting Month Lifecycle Actions', () => {
       const res = await reopenMonth('2026-03', 'test-admin-password');
       expect(res).toEqual({ error: 'This month is not currently closed.' });
       expect(deleteSnapshot).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('autoClosePreviousMonthIfNeeded', () => {
+    it('skips unreconciled periods and sends an email notification via Resend', async () => {
+      vi.useFakeTimers();
+      const prevResendKey = process.env.PMG_RESEND_API_KEY;
+      process.env.PMG_RESEND_API_KEY = 're_test_key';
+
+      try {
+        // 6 April 2026 (day >= 5) -> checks March 2026 (start of FY)
+        vi.setSystemTime(new Date('2026-04-06T08:00:00Z'));
+        vi.mocked(getSnapshotByPeriod).mockResolvedValue(null);
+        vi.mocked(getReconciliationForPeriod).mockResolvedValue({
+          period: '2026-03',
+          chequeRecord: null,
+          savingsRecord: null,
+          taxReserveRecord: null,
+          isChequeReconciled: false,
+          isSavingsReconciled: true,
+          isFullyReconciled: false,
+        });
+
+        const res = await autoClosePreviousMonthIfNeeded();
+
+        expect(res.closed).toEqual([]);
+        expect(res.skipped).toHaveLength(1);
+        expect(res.skipped[0].period).toBe('2026-03');
+        expect(res.skipped[0].blockers[0]).toContain('Bank Reconciliation');
+        expect(insertSnapshot).not.toHaveBeenCalled();
+        expect(closePeriod).not.toHaveBeenCalled();
+
+        expect(mockSendEmail).toHaveBeenCalledTimes(1);
+        expect(mockSendEmail).toHaveBeenCalledWith(
+          expect.objectContaining({
+            to: 'admin@playhousemedia.co.za',
+            subject: 'Action Required: Auto-close skipped for 2026-03',
+            idempotencyKey: 'auto-close-skipped-2026-04-06-2026-03',
+            react: expect.anything(),
+          }),
+        );
+      } finally {
+        vi.useRealTimers();
+        if (prevResendKey === undefined) {
+          delete process.env.PMG_RESEND_API_KEY;
+        } else {
+          process.env.PMG_RESEND_API_KEY = prevResendKey;
+        }
+      }
     });
   });
 });

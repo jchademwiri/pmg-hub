@@ -9,8 +9,8 @@ export async function GET(req: Request) {
   if (unauthorized) return unauthorized;
 
   try {
-    await autoClosePreviousMonthIfNeeded();
-    return NextResponse.json({ success: true });
+    const result = await autoClosePreviousMonthIfNeeded();
+    return NextResponse.json({ success: true, ...result });
   } catch (err: unknown) {
     console.error('Error in close-month cron', err);
     return NextResponse.json(
