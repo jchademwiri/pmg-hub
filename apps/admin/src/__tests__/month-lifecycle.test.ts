@@ -22,6 +22,18 @@ vi.mock('@pmg/db', () => ({
   deleteSnapshot: vi.fn(),
   closePeriod: vi.fn(),
   reopenPeriod: vi.fn(),
+  getUncategorizedExpensesCount: vi.fn().mockResolvedValue(0),
+  getDraftInvoicesCount: vi.fn().mockResolvedValue(0),
+  getPeriodTotals: vi.fn().mockResolvedValue({ income: 5000, expenses: 699 }),
+  getReconciliationForPeriod: vi.fn().mockResolvedValue({
+    period: '2026-03',
+    chequeRecord: { status: 'reconciled' },
+    savingsRecord: null,
+    taxReserveRecord: null,
+    isChequeReconciled: true,
+    isSavingsReconciled: true,
+    isFullyReconciled: true,
+  }),
 }));
 
 import { closeMonth, reopenMonth } from '@/actions/accounting/snapshots';
@@ -32,12 +44,28 @@ import {
   deleteSnapshot,
   closePeriod,
   reopenPeriod,
+  getUncategorizedExpensesCount,
+  getDraftInvoicesCount,
+  getPeriodTotals,
+  getReconciliationForPeriod,
 } from '@pmg/db';
 
 describe('Accounting Month Lifecycle Actions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.ADMIN_ACTION_PASSWORD = 'test-admin-password';
+    vi.mocked(getUncategorizedExpensesCount).mockResolvedValue(0);
+    vi.mocked(getDraftInvoicesCount).mockResolvedValue(0);
+    vi.mocked(getPeriodTotals).mockResolvedValue({ income: 5000, expenses: 699 });
+    vi.mocked(getReconciliationForPeriod).mockResolvedValue({
+      period: '2026-03',
+      chequeRecord: { status: 'reconciled' } as any,
+      savingsRecord: null,
+      taxReserveRecord: null,
+      isChequeReconciled: true,
+      isSavingsReconciled: true,
+      isFullyReconciled: true,
+    });
   });
 
   describe('closeMonth', () => {
@@ -57,6 +85,25 @@ describe('Accounting Month Lifecycle Actions', () => {
       expect((futureRes as { error: string }).error).toContain(
         'cannot be closed until it has concluded',
       );
+    });
+
+    it('blocks closing a past month if ISO 9001 Bank Reconciliation is not completed', async () => {
+      vi.mocked(getSnapshotByPeriod).mockResolvedValue(null);
+      vi.mocked(getReconciliationForPeriod).mockResolvedValue({
+        period: '2026-03',
+        chequeRecord: null,
+        savingsRecord: null,
+        taxReserveRecord: null,
+        isChequeReconciled: false,
+        isSavingsReconciled: true,
+        isFullyReconciled: false,
+      });
+
+      const res = await closeMonth('2026-03');
+      expect(res).toHaveProperty('error');
+      expect((res as { error: string }).error).toContain('Bank Reconciliation');
+      expect(insertSnapshot).not.toHaveBeenCalled();
+      expect(closePeriod).not.toHaveBeenCalled();
     });
 
     it('allows closing a valid unclosed past month', async () => {

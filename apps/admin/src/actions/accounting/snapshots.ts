@@ -44,6 +44,48 @@ export async function getPeriodSummary(period: string): Promise<
   }
 }
 
+function fiscalYearForPeriod(period: string): number {
+  const [pYr, pMo] = period.split('-').map(Number);
+  return pMo < 3 ? pYr - 1 : pYr;
+}
+
+async function evaluatePreCloseChecks(period: string) {
+  const [uncategorizedExpenses, draftInvoices, totals, recon] = await Promise.all([
+    getUncategorizedExpensesCount(period),
+    getDraftInvoicesCount(fiscalYearForPeriod(period)),
+    getPeriodTotals(period),
+    getReconciliationForPeriod(period),
+  ]);
+
+  const blockers: string[] = [];
+  if (!recon.isFullyReconciled) {
+    blockers.push(
+      recon.chequeRecord?.status === 'variance'
+        ? 'Bank reconciliation has an unresolved variance.'
+        : 'ISO 9001 Bank Reconciliation is not completed for this period.',
+    );
+  }
+  if (uncategorizedExpenses > 0) {
+    blockers.push(`${uncategorizedExpenses} uncategorized expense(s) remain.`);
+  }
+  if (draftInvoices > 0) {
+    blockers.push(`${draftInvoices} draft invoice(s) remain.`);
+  }
+  if (totals.income === 0 && totals.expenses === 0) {
+    blockers.push('No cash receipts or expenses recorded for this period.');
+  }
+
+  return {
+    uncategorizedExpenses,
+    draftInvoices,
+    incomeTotal: totals.income,
+    expenseTotal: totals.expenses,
+    bankReconciled: recon.isFullyReconciled,
+    bankChequeStatus: recon.chequeRecord?.status ?? 'missing',
+    blockers,
+  };
+}
+
 export async function runPreCloseChecks(period: string): Promise<{
   uncategorizedExpenses: number;
   draftInvoices: number;
@@ -53,19 +95,14 @@ export async function runPreCloseChecks(period: string): Promise<{
   bankChequeStatus: string;
 }> {
   await getSessionOrRedirect();
-  const [uncategorizedExpenses, draftInvoices, totals, recon] = await Promise.all([
-    getUncategorizedExpensesCount(period),
-    getDraftInvoicesCount(parseInt(period.split('-')[0], 10)),
-    getPeriodTotals(period),
-    getReconciliationForPeriod(period),
-  ]);
+  const res = await evaluatePreCloseChecks(period);
   return {
-    uncategorizedExpenses,
-    draftInvoices,
-    incomeTotal: totals.income,
-    expenseTotal: totals.expenses,
-    bankReconciled: recon.isFullyReconciled,
-    bankChequeStatus: recon.chequeRecord?.status ?? 'missing',
+    uncategorizedExpenses: res.uncategorizedExpenses,
+    draftInvoices: res.draftInvoices,
+    incomeTotal: res.incomeTotal,
+    expenseTotal: res.expenseTotal,
+    bankReconciled: res.bankReconciled,
+    bankChequeStatus: res.bankChequeStatus,
   };
 }
 
@@ -91,6 +128,13 @@ export async function closeMonth(
 
   try {
     const session = await getSessionOrRedirect();
+    const preClose = await evaluatePreCloseChecks(period);
+    if (preClose.blockers.length > 0) {
+      return {
+        error: `Cannot close ${period}: ${preClose.blockers.join(' ')}`,
+      };
+    }
+
     const startExpr = "DATE_TRUNC('month', TIMESTAMP '" + period + "-01')";
     const endExpr = "DATE_TRUNC('month', TIMESTAMP '" + period + "-01') + INTERVAL '1 month'";
     const summary = await getFinancialSummaryForPeriod(startExpr, endExpr);
@@ -201,6 +245,13 @@ export async function autoClosePreviousMonthIfNeeded(): Promise<void> {
     const existing = await getSnapshotByPeriod(period);
     if (existing === null) {
       try {
+        // Respect the same pre-close blockers as manual close (including Bank Reconciliation).
+        const preClose = await evaluatePreCloseChecks(period);
+        if (preClose.blockers.length > 0) {
+          cursor.setMonth(cursor.getMonth() + 1);
+          continue;
+        }
+
         const startExpr = "DATE_TRUNC('month', TIMESTAMP '" + period + "-01')";
         const endExpr = "DATE_TRUNC('month', TIMESTAMP '" + period + "-01') + INTERVAL '1 month'";
         const summary = await getFinancialSummaryForPeriod(startExpr, endExpr);
@@ -208,7 +259,7 @@ export async function autoClosePreviousMonthIfNeeded(): Promise<void> {
         await closePeriod(period, 'system');
         closedAny = true;
       } catch {
-        // Silent - individual auto-close failure should not break the dashboard
+        // Silent - individual auto-close failure should not break the cron job
       }
     }
     cursor.setMonth(cursor.getMonth() + 1);
