@@ -44,7 +44,6 @@ export interface PaymentInput {
   amount: number;
   allocations: PaymentAllocationInput[];
   sendReceiptEmail?: boolean;
-  autoTransferPmgShare?: boolean;
 }
 
 /**
@@ -420,38 +419,12 @@ export async function recordClientPayment(
         }
       }
 
-      // Calculate date-effective PMG Share based on distribution basis (net_profit vs gross_revenue)
-      let calculatedPmgShare = data.amount * 0.25;
-      try {
-        const { getActiveRates, expenses } = await import('@pmg/db');
-        const rates = await getActiveRates(new Date(data.date));
-        calculatedPmgShare = data.amount * (rates.pmg_share ?? 0.25);
-
-        if (rates.distribution_basis === 'net_profit' && data.clientId) {
-          const [directExpAgg] = await tx
-            .select({ totalDirect: sql<string>`coalesce(sum(${expenses.amount}), 0)` })
-            .from(expenses)
-            .where(eq(expenses.clientId, data.clientId));
-
-          if (directExpAgg && directExpAgg.totalDirect !== undefined) {
-            const totalDirectCosts = parseFloat(directExpAgg.totalDirect || '0');
-            if (!isNaN(totalDirectCosts)) {
-              const netMargin = Math.max(0, data.amount - totalDirectCosts);
-              calculatedPmgShare = netMargin * (rates.pmg_share ?? 0.25);
-            }
-          }
-        }
-      } catch {
-        // Graceful fallback to standard 25% if schema or mock does not have expense queries
-      }
-
-      // E. Auto-post double-entry journal entries
-      // Only transfer PMG Share to Savings (Dr 1020 / Cr 1010) inside this atomic transaction
-      // when autoTransferPmgShare is requested, avoiding duplicate transfers.
+      // E. Auto-post double-entry journal entry (Dr 1010 Bank / Cr 1100 AR).
+      // PMG Share (25%) auto-transfer to Savings (1020) is deprecated — pass pmgShareAmount: 0.
       const journalResult = await postPaymentJournalEntries({
         incomeId: incomeRow.id,
         amount: data.amount,
-        pmgShareAmount: data.autoTransferPmgShare ? calculatedPmgShare : 0,
+        pmgShareAmount: 0,
         date: data.date,
         description: autoReference,
         divisionId: finalDivisionId,
@@ -461,7 +434,7 @@ export async function recordClientPayment(
         throw new Error(`Journal auto-post failed: ${journalResult.error}`);
       }
 
-      return { incomeId: incomeRow.id, pmgShareAmount: calculatedPmgShare };
+      return { incomeId: incomeRow.id, pmgShareAmount: 0 };
     });
 
     // 5. Revalidate cache

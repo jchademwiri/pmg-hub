@@ -1,6 +1,6 @@
 'use server';
 
-import { getMonthlyFinancialsForYear, getActiveRates } from '@pmg/db';
+import { getMonthlyFinancialsForYear } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
 
 const MONTH_NAMES = [
@@ -33,14 +33,12 @@ export async function exportFinancialsCsv(year: number): Promise<string | { erro
       dataByMonth.set(row.month, { revenue: row.revenue, expenses: row.expenses });
     }
 
-    const rates = await getActiveRates();
     const header = 'Month,Revenue,Expenses,PMG Share,Profit Pool';
     const dataRows = MONTH_NAMES.map((name, i) => {
       const monthKey = `${year}-${String(i + 1).padStart(2, '0')}`;
       const { revenue, expenses } = dataByMonth.get(monthKey) ?? { revenue: 0, expenses: 0 };
-      const actualProfit = revenue - expenses;
-      const pmgShare = Math.max(0, actualProfit) * rates.pmg_share;
-      const profitPool = actualProfit;
+      const profitPool = revenue - expenses;
+      const pmgShare = 0;
 
       return `${name},${revenue},${expenses},${pmgShare},${profitPool}`;
     });

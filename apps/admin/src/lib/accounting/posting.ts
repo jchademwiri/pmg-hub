@@ -178,15 +178,13 @@ async function formatDivisionDescription(
 
 /**
  * Creates and auto-posts double-entry journal entries when a payment is received.
- * Uses db.batch() for atomicity — all inserts fire in a single HTTP round trip.
  *
  * Entry 1 – Cash receipt (clearing AR):
  *   Dr Business Cheque Account (1010)  = full amount
  *   Cr Accounts Receivable (1100)      = full amount
  *
- * Entry 2 – PMG Share transfer to savings (cash movement):
- *   Dr Savings Account (1020)          = amount × 25%
- *   Cr Business Cheque Account (1010)  = amount × 25%
+ * Note: PMG Share (25%) auto-transfer (Entry 2: Dr 1020 / Cr 1010) is deprecated.
+ * `pmgShareAmount` defaults to 0. Manual bank transfers remain available via /finance/banking.
  */
 export async function postPaymentJournalEntries(data: {
   incomeId: string;
@@ -234,10 +232,9 @@ export async function postPaymentJournalEntries(data: {
     const entry1Line2Id = randomUUID();
 
     // ── Execute all inserts atomically in a transaction ────────────────────
+    // PMG Share (25%) is deprecated — default to 0 so no auto 1010 -> 1020 transfer is posted.
     const pmgShareAmount =
-      data.pmgShareAmount !== undefined
-        ? Math.round(data.pmgShareAmount * 100) / 100
-        : Math.round(amount * ACCOUNT_RATES.pmg_share * 100) / 100;
+      data.pmgShareAmount !== undefined ? Math.round(data.pmgShareAmount * 100) / 100 : 0;
 
     const runInsideTx = async (tx: any) => {
       const entryNumber1 = await getNextJournalEntryNumber(tx, date);

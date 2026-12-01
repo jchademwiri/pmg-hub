@@ -7,6 +7,7 @@ export type SnapshotRow = {
   id: string;
   period: string;
   revenue: string;
+  cashCollected: string;
   invoicedRevenue?: string;
   income?: string;
   expenses: string;
@@ -24,22 +25,11 @@ export type SnapshotRow = {
  */
 export async function getAllSnapshots(): Promise<SnapshotRow[]> {
   const rows = await db.select().from(snapshots).orderBy(desc(snapshots.period));
-  const invoicedResult = await db.execute(sql`
-    SELECT TO_CHAR(invoice_date::date, 'YYYY-MM') AS period, COALESCE(SUM(total), 0) AS invoiced
-    FROM invoices
-    WHERE status IN ('issued', 'partially_paid', 'paid', 'overdue', 'written_off')
-    GROUP BY TO_CHAR(invoice_date::date, 'YYYY-MM')
-  `);
-  const invoicedMap = new Map(
-    (invoicedResult.rows as { period: string; invoiced: string }[]).map((r) => [
-      r.period,
-      String(r.invoiced),
-    ]),
-  );
   return rows.map((row) => ({
     ...row,
-    invoicedRevenue: invoicedMap.get(row.period) ?? '0.00',
-    income: row.revenue,
+    cashCollected: row.cashCollected ?? '0.00',
+    invoicedRevenue: row.revenue,
+    income: row.cashCollected ?? '0.00',
   }));
 }
 
@@ -92,13 +82,18 @@ export async function getAllSnapshotsWithOpenMonths(): Promise<SnapshotRow[]> {
       const startExpr = `DATE_TRUNC('month', TIMESTAMP '${period}-01')`;
       const endExpr = `DATE_TRUNC('month', TIMESTAMP '${period}-01') + INTERVAL '1 month'`;
       const summary = await getFinancialSummaryForPeriod(startExpr, endExpr);
+      const revStr = summary.revenue.toFixed(2);
+      const cashStr = summary.cashCollected.toFixed(2);
       return {
         id: `open-${period}`,
         period,
-        revenue: String(summary.revenue),
-        expenses: String(summary.expenses),
-        pmgShare: String(summary.pmgShare),
-        profitPool: String(summary.profitPool),
+        revenue: revStr,
+        cashCollected: cashStr,
+        invoicedRevenue: revStr,
+        income: cashStr,
+        expenses: summary.expenses.toFixed(2),
+        pmgShare: '0.00',
+        profitPool: summary.profitPool.toFixed(2),
         createdBy: null,
         status: 'open',
         notes: null,
@@ -108,26 +103,16 @@ export async function getAllSnapshotsWithOpenMonths(): Promise<SnapshotRow[]> {
     }),
   );
 
-  const invoicedResult = await db.execute(sql`
-    SELECT TO_CHAR(invoice_date::date, 'YYYY-MM') AS period, COALESCE(SUM(total), 0) AS invoiced
-    FROM invoices
-    WHERE status IN ('issued', 'partially_paid', 'paid', 'overdue', 'written_off')
-    GROUP BY TO_CHAR(invoice_date::date, 'YYYY-MM')
-  `);
-  const invoicedMap = new Map(
-    (invoicedResult.rows as { period: string; invoiced: string }[]).map((r) => [
-      r.period,
-      String(r.invoiced),
-    ]),
-  );
-
-  const all = [...openRows, ...closedSnapshots];
-  all.sort((a, b) => b.period.localeCompare(a.period));
-  return all.map((row) => ({
+  const normalizedClosed: SnapshotRow[] = closedSnapshots.map((row) => ({
     ...row,
-    invoicedRevenue: invoicedMap.get(row.period) ?? '0.00',
-    income: row.revenue,
+    cashCollected: row.cashCollected ?? '0.00',
+    invoicedRevenue: row.revenue,
+    income: row.cashCollected ?? '0.00',
   }));
+
+  const all = [...openRows, ...normalizedClosed];
+  all.sort((a, b) => b.period.localeCompare(a.period));
+  return all;
 }
 
 /**
@@ -137,17 +122,11 @@ export async function getSnapshotByPeriod(period: string): Promise<SnapshotRow |
   const result = await db.select().from(snapshots).where(eq(snapshots.period, period));
   if (!result[0]) return null;
   const row = result[0];
-  const invoicedRes = await db.execute(sql`
-    SELECT COALESCE(SUM(total), 0) AS invoiced
-    FROM invoices
-    WHERE TO_CHAR(invoice_date::date, 'YYYY-MM') = ${period}
-      AND status IN ('issued', 'partially_paid', 'paid', 'overdue', 'written_off')
-  `);
-  const invoiced = String((invoicedRes.rows[0] as any)?.invoiced ?? '0.00');
   return {
     ...row,
-    invoicedRevenue: invoiced,
-    income: row.revenue,
+    cashCollected: row.cashCollected ?? '0.00',
+    invoicedRevenue: row.revenue,
+    income: row.cashCollected ?? '0.00',
   };
 }
 
@@ -159,19 +138,27 @@ export async function insertSnapshot(
   summary: PeriodSummary,
   opts?: { createdBy?: string; notes?: string },
 ): Promise<SnapshotRow> {
+  const cashCollected = summary.cashCollected ?? 0;
   const rows = await db
     .insert(snapshots)
     .values({
       period,
-      revenue: String(summary.revenue),
-      expenses: String(summary.expenses),
-      pmgShare: String(summary.pmgShare),
-      profitPool: String(summary.profitPool),
+      revenue: summary.revenue.toFixed(2),
+      cashCollected: cashCollected.toFixed(2),
+      expenses: summary.expenses.toFixed(2),
+      pmgShare: '0.00',
+      profitPool: summary.profitPool.toFixed(2),
       createdBy: opts?.createdBy ?? null,
       notes: opts?.notes ?? null,
     })
     .returning();
-  return rows[0]!;
+  const row = rows[0]!;
+  return {
+    ...row,
+    cashCollected: row.cashCollected ?? cashCollected.toFixed(2),
+    invoicedRevenue: row.revenue,
+    income: row.cashCollected ?? cashCollected.toFixed(2),
+  };
 }
 
 /**

@@ -63,9 +63,11 @@ describe('Accounting Month Lifecycle Actions', () => {
       vi.mocked(getSnapshotByPeriod).mockResolvedValue(null);
       vi.mocked(getFinancialSummaryForPeriod).mockResolvedValue({
         revenue: 0,
+        cashCollected: 0,
         expenses: 0,
         pmgShare: 0,
         profitPool: 0,
+        collectionRate: 0,
       });
 
       const res = await closeMonth('2026-03');
@@ -83,6 +85,7 @@ describe('Accounting Month Lifecycle Actions', () => {
         id: 'snap-1',
         period: '2026-03',
         revenue: '0',
+        cashCollected: '0',
         expenses: '0',
         pmgShare: '0',
         profitPool: '0',
@@ -115,6 +118,7 @@ describe('Accounting Month Lifecycle Actions', () => {
         id: 'snap-1',
         period: '2026-03',
         revenue: '0',
+        cashCollected: '0',
         expenses: '0',
         pmgShare: '0',
         profitPool: '0',

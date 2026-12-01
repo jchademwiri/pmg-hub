@@ -9,51 +9,202 @@ import {
   type AllocationType,
 } from '../schema/index';
 import { sql, eq, and, desc, asc } from 'drizzle-orm';
-import { getActiveRates } from './distribution-settings';
 import type { ActiveRates } from './distribution-settings';
+import { GL_CUTOVER_DATE, resolvePeriodDateRange } from './accounting';
 
 export type PeriodSummary = {
+  /** Accrual Revenue (posted GL revenue >= cutover, issued invoices net of discount/VAT < cutover) */
   revenue: number;
+  /** Cash receipts collected in `income` */
+  cashCollected: number;
+  /** Operating Expenses (posted GL OpEx excl. 5120/5160 >= cutover, `expenses` excl. director salary < cutover) */
   expenses: number;
+  /** Deprecated: always 0 going forward */
   pmgShare: number;
+  /** Accrual Operating Profit (revenue - expenses) */
   profitPool: number;
+  /** Collection Rate % = accrualRevenue > 0 ? Math.min(100, (cashCollected / accrualRevenue) * 100) : 0 */
+  collectionRate: number;
   /** Posted 5120 Director Remuneration for the period (from GL, separate from OpEx) */
   directorRemuneration?: number;
 };
 
-export async function getTotalRevenue(): Promise<number> {
-  const result = await db
-    .select({ total: sql<string>`COALESCE(SUM(${income.amount}), '0')` })
-    .from(income);
-  return Number(result[0]!.total);
+/**
+ * Hybrid Accrual Revenue UNION ALL subquery:
+ * - Post-cutover (>= GL_CUTOVER_DATE): posted GL journal lines for chart_accounts.type = 'revenue'
+ * - Pre-cutover (< GL_CUTOVER_DATE): Zoho archive invoices (subtotal - discount_amount)
+ */
+function accrualRevenueSubquery() {
+  return sql`
+    SELECT
+      je.entry_date::date AS dt,
+      je.division_id AS division_id,
+      (COALESCE(jl.credit::numeric, 0) - COALESCE(jl.debit::numeric, 0)) AS amount
+    FROM journal_lines jl
+    INNER JOIN journal_entries je ON je.id = jl.journal_entry_id
+    INNER JOIN chart_accounts ca ON ca.id = jl.account_id
+    WHERE je.status = 'posted'
+      AND ca.type = 'revenue'
+      AND je.entry_date::date >= ${GL_CUTOVER_DATE}::date
+    UNION ALL
+    SELECT
+      inv.invoice_date::date AS dt,
+      inv.division_id AS division_id,
+      (inv.subtotal::numeric - COALESCE(inv.discount_amount::numeric, 0)) AS amount
+    FROM invoices inv
+    WHERE inv.status IN ('issued', 'partially_paid', 'paid', 'overdue', 'written_off')
+      AND inv.invoice_date::date < ${GL_CUTOVER_DATE}::date
+  `;
 }
 
-export async function getTotalExpenses(): Promise<number> {
-  const result = await db
-    .select({ total: sql<string>`COALESCE(SUM(${expenses.amount}), '0')` })
-    .from(expenses)
-    .where(sql`LOWER(COALESCE(${expenses.category}, '')) <> 'director salary'`);
-  return Number(result[0]!.total);
+/**
+ * Hybrid Operating Expenses UNION ALL subquery:
+ * - Post-cutover (>= GL_CUTOVER_DATE): posted GL expense lines excluding 5120 (Director Rem) & 5160 (Income Tax)
+ * - Pre-cutover (< GL_CUTOVER_DATE): `expenses` table excluding 'director salary'
+ */
+function operatingExpensesSubquery() {
+  return sql`
+    SELECT
+      je.entry_date::date AS dt,
+      je.division_id AS division_id,
+      (COALESCE(jl.debit::numeric, 0) - COALESCE(jl.credit::numeric, 0)) AS amount
+    FROM journal_lines jl
+    INNER JOIN journal_entries je ON je.id = jl.journal_entry_id
+    INNER JOIN chart_accounts ca ON ca.id = jl.account_id
+    WHERE je.status = 'posted'
+      AND ca.type = 'expense'
+      AND ca.code NOT IN ('5120', '5160')
+      AND je.entry_date::date >= ${GL_CUTOVER_DATE}::date
+    UNION ALL
+    SELECT
+      e.date::date AS dt,
+      e.division_id AS division_id,
+      e.amount::numeric AS amount
+    FROM expenses e
+    WHERE LOWER(COALESCE(e.category, '')) <> 'director salary'
+      AND e.date::date < ${GL_CUTOVER_DATE}::date
+  `;
 }
 
-export async function getRevenueByDivision(): Promise<
-  { divisionId: string; divisionName: string; total: number }[]
-> {
-  const result: { divisionId: string; divisionName: string; total: string }[] = await db
-    .select({
-      divisionId: divisions.id,
-      divisionName: divisions.name,
-      total: sql<string>`COALESCE(SUM(${income.amount}), '0')`,
-    })
-    .from(income)
-    .innerJoin(divisions, eq(income.divisionId, divisions.id))
-    .groupBy(divisions.id, divisions.name)
-    .orderBy(desc(sql`SUM(${income.amount})`));
-  return result.map((row) => ({
-    divisionId: row.divisionId,
-    divisionName: row.divisionName,
-    total: Number(row.total),
-  }));
+export async function getTotalRevenue(period?: string): Promise<number> {
+  const { startDate, endDate } = resolvePeriodDateRange(period);
+  const whereClause =
+    startDate && endDate
+      ? sql`WHERE dt >= ${startDate}::date AND dt <= ${endDate}::date`
+      : startDate
+        ? sql`WHERE dt >= ${startDate}::date`
+        : endDate
+          ? sql`WHERE dt <= ${endDate}::date`
+          : sql``;
+  const result = await db.execute(sql`
+    WITH accrual_rev AS (${accrualRevenueSubquery()})
+    SELECT COALESCE(SUM(amount), 0) AS total
+    FROM accrual_rev
+    ${whereClause}
+  `);
+  return Number((result.rows[0] as { total?: string } | undefined)?.total ?? 0);
+}
+
+export async function getTotalCashCollected(period?: string): Promise<number> {
+  const { startDate, endDate } = resolvePeriodDateRange(period);
+  const whereClause =
+    startDate && endDate
+      ? sql`WHERE date::date >= ${startDate}::date AND date::date <= ${endDate}::date`
+      : startDate
+        ? sql`WHERE date::date >= ${startDate}::date`
+        : endDate
+          ? sql`WHERE date::date <= ${endDate}::date`
+          : sql``;
+  const result = await db.execute(sql`
+    SELECT COALESCE(SUM(amount), 0) AS total
+    FROM income
+    ${whereClause}
+  `);
+  return Number((result.rows[0] as { total?: string } | undefined)?.total ?? 0);
+}
+
+export async function getTotalExpenses(period?: string): Promise<number> {
+  const { startDate, endDate } = resolvePeriodDateRange(period);
+  const whereClause =
+    startDate && endDate
+      ? sql`WHERE dt >= ${startDate}::date AND dt <= ${endDate}::date`
+      : startDate
+        ? sql`WHERE dt >= ${startDate}::date`
+        : endDate
+          ? sql`WHERE dt <= ${endDate}::date`
+          : sql``;
+  const result = await db.execute(sql`
+    WITH opex AS (${operatingExpensesSubquery()})
+    SELECT COALESCE(SUM(amount), 0) AS total
+    FROM opex
+    ${whereClause}
+  `);
+  return Number((result.rows[0] as { total?: string } | undefined)?.total ?? 0);
+}
+
+export async function getRevenueByDivision(
+  period?: string,
+): Promise<{ divisionId: string; divisionName: string; total: number }[]> {
+  const { startDate, endDate } = resolvePeriodDateRange(period);
+  const whereClause =
+    startDate && endDate
+      ? sql`WHERE r.dt >= ${startDate}::date AND r.dt <= ${endDate}::date`
+      : startDate
+        ? sql`WHERE r.dt >= ${startDate}::date`
+        : endDate
+          ? sql`WHERE r.dt <= ${endDate}::date`
+          : sql``;
+  const result = await db.execute(sql`
+    WITH accrual_rev AS (${accrualRevenueSubquery()})
+    SELECT
+      d.id AS "divisionId",
+      d.name AS "divisionName",
+      COALESCE(SUM(r.amount), 0) AS total
+    FROM accrual_rev r
+    INNER JOIN divisions d ON d.id = r.division_id
+    ${whereClause}
+    GROUP BY d.id, d.name
+    ORDER BY SUM(r.amount) DESC
+  `);
+  return (result.rows as { divisionId: string; divisionName: string; total: string }[]).map(
+    (row) => ({
+      divisionId: row.divisionId,
+      divisionName: row.divisionName,
+      total: Number(row.total),
+    }),
+  );
+}
+
+export async function getCashCollectedByDivision(
+  period?: string,
+): Promise<{ divisionId: string; divisionName: string; total: number }[]> {
+  const { startDate, endDate } = resolvePeriodDateRange(period);
+  const whereClause =
+    startDate && endDate
+      ? sql`WHERE i.date::date >= ${startDate}::date AND i.date::date <= ${endDate}::date`
+      : startDate
+        ? sql`WHERE i.date::date >= ${startDate}::date`
+        : endDate
+          ? sql`WHERE i.date::date <= ${endDate}::date`
+          : sql``;
+  const result = await db.execute(sql`
+    SELECT
+      d.id AS "divisionId",
+      d.name AS "divisionName",
+      COALESCE(SUM(i.amount), 0) AS total
+    FROM income i
+    INNER JOIN divisions d ON d.id = i.division_id
+    ${whereClause}
+    GROUP BY d.id, d.name
+    ORDER BY SUM(i.amount) DESC
+  `);
+  return (result.rows as { divisionId: string; divisionName: string; total: string }[]).map(
+    (row) => ({
+      divisionId: row.divisionId,
+      divisionName: row.divisionName,
+      total: Number(row.total),
+    }),
+  );
 }
 
 export async function getExpensesByDivision(): Promise<
@@ -80,20 +231,19 @@ export async function getExpensesByDivision(): Promise<
 export async function getMonthlyRevenueByDivision(
   months = 6,
 ): Promise<{ month: string; divisionName: string; total: number }[]> {
-  const result: { month: string; divisionName: string; total: string }[] = await db
-    .select({
-      month: sql<string>`TO_CHAR(${income.date}, 'YYYY-MM')`,
-      divisionName: divisions.name,
-      total: sql<string>`COALESCE(SUM(${income.amount}), '0')`,
-    })
-    .from(income)
-    .innerJoin(divisions, eq(income.divisionId, divisions.id))
-    .where(
-      sql`${income.date} >= DATE_TRUNC('month', timezone('Africa/Johannesburg', now())) - INTERVAL '${sql.raw(String(months - 1))} months'`,
-    )
-    .groupBy(sql`TO_CHAR(${income.date}, 'YYYY-MM')`, divisions.name)
-    .orderBy(sql`TO_CHAR(${income.date}, 'YYYY-MM') ASC`, asc(divisions.name));
-  return result.map((r) => ({
+  const result = await db.execute(sql`
+    WITH accrual_rev AS (${accrualRevenueSubquery()})
+    SELECT
+      TO_CHAR(r.dt, 'YYYY-MM') AS month,
+      d.name AS "divisionName",
+      COALESCE(SUM(r.amount), 0) AS total
+    FROM accrual_rev r
+    INNER JOIN divisions d ON d.id = r.division_id
+    WHERE r.dt >= DATE_TRUNC('month', timezone('Africa/Johannesburg', now())) - INTERVAL '${sql.raw(String(months - 1))} months'
+    GROUP BY TO_CHAR(r.dt, 'YYYY-MM'), d.name
+    ORDER BY TO_CHAR(r.dt, 'YYYY-MM') ASC, d.name ASC
+  `);
+  return (result.rows as { month: string; divisionName: string; total: string }[]).map((r) => ({
     month: r.month,
     divisionName: r.divisionName,
     total: Number(r.total),
@@ -104,17 +254,19 @@ export async function getMonthlyFinancials(): Promise<
   { month: string; revenue: number; expenses: number }[]
 > {
   const result = await db.execute(sql`
-    WITH rev AS (
-      SELECT TO_CHAR(date::date, 'YYYY-MM') AS month, COALESCE(SUM(amount), 0) AS revenue
-      FROM income WHERE EXTRACT(YEAR FROM (date::date - INTERVAL '2 months'))::int = EXTRACT(YEAR FROM (timezone('Africa/Johannesburg', now()) - INTERVAL '2 months'))::int
-      GROUP BY TO_CHAR(date::date, 'YYYY-MM')
+    WITH accrual_rev AS (${accrualRevenueSubquery()}),
+    opex AS (${operatingExpensesSubquery()}),
+    rev AS (
+      SELECT TO_CHAR(dt, 'YYYY-MM') AS month, COALESCE(SUM(amount), 0) AS revenue
+      FROM accrual_rev
+      WHERE EXTRACT(YEAR FROM (dt - INTERVAL '2 months'))::int = EXTRACT(YEAR FROM (timezone('Africa/Johannesburg', now()) - INTERVAL '2 months'))::int
+      GROUP BY TO_CHAR(dt, 'YYYY-MM')
     ),
     exp AS (
-      SELECT TO_CHAR(date::date, 'YYYY-MM') AS month, COALESCE(SUM(amount), 0) AS expenses
-      FROM expenses
-      WHERE EXTRACT(YEAR FROM (date::date - INTERVAL '2 months'))::int = EXTRACT(YEAR FROM (timezone('Africa/Johannesburg', now()) - INTERVAL '2 months'))::int
-        AND LOWER(COALESCE(category, '')) <> 'director salary'
-      GROUP BY TO_CHAR(date::date, 'YYYY-MM')
+      SELECT TO_CHAR(dt, 'YYYY-MM') AS month, COALESCE(SUM(amount), 0) AS expenses
+      FROM opex
+      WHERE EXTRACT(YEAR FROM (dt - INTERVAL '2 months'))::int = EXTRACT(YEAR FROM (timezone('Africa/Johannesburg', now()) - INTERVAL '2 months'))::int
+      GROUP BY TO_CHAR(dt, 'YYYY-MM')
     )
     SELECT COALESCE(rev.month, exp.month) AS month,
            COALESCE(rev.revenue, 0) AS revenue,
@@ -145,25 +297,26 @@ export async function getMoMSnapshot(): Promise<{
   previousExpenses: number;
 }> {
   const result = await db.execute(sql`
+    WITH accrual_rev AS (${accrualRevenueSubquery()})
     SELECT
-      COALESCE(SUM(CASE WHEN date >= DATE_TRUNC('month', timezone('Africa/Johannesburg', now()))
-                         AND date <  DATE_TRUNC('month', timezone('Africa/Johannesburg', now())) + INTERVAL '1 month'
+      COALESCE(SUM(CASE WHEN dt >= DATE_TRUNC('month', timezone('Africa/Johannesburg', now()))::date
+                         AND dt <  (DATE_TRUNC('month', timezone('Africa/Johannesburg', now())) + INTERVAL '1 month')::date
                          THEN amount END), 0) AS current_revenue,
-      COALESCE(SUM(CASE WHEN date >= DATE_TRUNC('month', timezone('Africa/Johannesburg', now())) - INTERVAL '1 month'
-                         AND date <  DATE_TRUNC('month', timezone('Africa/Johannesburg', now()))
+      COALESCE(SUM(CASE WHEN dt >= (DATE_TRUNC('month', timezone('Africa/Johannesburg', now())) - INTERVAL '1 month')::date
+                         AND dt <  DATE_TRUNC('month', timezone('Africa/Johannesburg', now()))::date
                          THEN amount END), 0) AS previous_revenue
-    FROM income
+    FROM accrual_rev
   `);
   const expResult = await db.execute(sql`
+    WITH opex AS (${operatingExpensesSubquery()})
     SELECT
-      COALESCE(SUM(CASE WHEN date >= DATE_TRUNC('month', timezone('Africa/Johannesburg', now()))
-                         AND date <  DATE_TRUNC('month', timezone('Africa/Johannesburg', now())) + INTERVAL '1 month'
+      COALESCE(SUM(CASE WHEN dt >= DATE_TRUNC('month', timezone('Africa/Johannesburg', now()))::date
+                         AND dt <  (DATE_TRUNC('month', timezone('Africa/Johannesburg', now())) + INTERVAL '1 month')::date
                          THEN amount END), 0) AS current_expenses,
-      COALESCE(SUM(CASE WHEN date >= DATE_TRUNC('month', timezone('Africa/Johannesburg', now())) - INTERVAL '1 month'
-                         AND date <  DATE_TRUNC('month', timezone('Africa/Johannesburg', now()))
+      COALESCE(SUM(CASE WHEN dt >= (DATE_TRUNC('month', timezone('Africa/Johannesburg', now())) - INTERVAL '1 month')::date
+                         AND dt <  DATE_TRUNC('month', timezone('Africa/Johannesburg', now()))::date
                          THEN amount END), 0) AS previous_expenses
-    FROM expenses
-    WHERE LOWER(COALESCE(category, '')) <> 'director salary'
+    FROM opex
   `);
   const inc = result.rows[0] as { current_revenue: string; previous_revenue: string };
   const exp = expResult.rows[0] as { current_expenses: string; previous_expenses: string };
@@ -178,48 +331,58 @@ export async function getMoMSnapshot(): Promise<{
 export async function getFinancialSummaryForPeriod(
   startExpr: string,
   endExpr: string,
-  rates?: ActiveRates,
+  _rates?: ActiveRates,
 ): Promise<PeriodSummary> {
-  // Use provided rates or fetch current active rates
-  const effectiveRates = rates ?? (await getActiveRates());
-  const revResult = await db.execute(sql`
-    SELECT COALESCE(SUM(amount), 0) AS total
-    FROM income
-    WHERE date >= ${sql.raw(startExpr)} AND date < ${sql.raw(endExpr)}
-  `);
-  const expResult = await db.execute(sql`
-    SELECT COALESCE(SUM(amount), 0) AS total
-    FROM expenses
-    WHERE date >= ${sql.raw(startExpr)} AND date < ${sql.raw(endExpr)}
-      AND LOWER(COALESCE(category, '')) <> 'director salary'
-  `);
-  const dirRemResult = await db
-    .execute(
-      sql`
-      SELECT COALESCE(SUM(COALESCE(jl.debit::numeric, 0) - COALESCE(jl.credit::numeric, 0)), 0) AS total
-      FROM journal_lines jl
-      INNER JOIN journal_entries je ON je.id = jl.journal_entry_id
-      INNER JOIN chart_accounts ca ON ca.id = jl.account_id
-      WHERE je.status = 'posted'
-        AND ca.code = '5120'
-        AND je.entry_date::date >= (${sql.raw(startExpr)})::date
-        AND je.entry_date::date < (${sql.raw(endExpr)})::date
-    `,
-    )
-    .catch(() => ({ rows: [{ total: '0' }] }));
-  const revenue = Number((revResult.rows[0] as { total: string }).total);
-  const expTotal = Number((expResult.rows[0] as { total: string }).total);
+  const [revResult, cashResult, expResult, dirRemResult] = await Promise.all([
+    db.execute(sql`
+      WITH accrual_rev AS (${accrualRevenueSubquery()})
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM accrual_rev
+      WHERE dt >= (${sql.raw(startExpr)})::date AND dt < (${sql.raw(endExpr)})::date
+    `),
+    db.execute(sql`
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM income
+      WHERE date::date >= (${sql.raw(startExpr)})::date AND date::date < (${sql.raw(endExpr)})::date
+    `),
+    db.execute(sql`
+      WITH opex AS (${operatingExpensesSubquery()})
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM opex
+      WHERE dt >= (${sql.raw(startExpr)})::date AND dt < (${sql.raw(endExpr)})::date
+    `),
+    db
+      .execute(
+        sql`
+        SELECT COALESCE(SUM(COALESCE(jl.debit::numeric, 0) - COALESCE(jl.credit::numeric, 0)), 0) AS total
+        FROM journal_lines jl
+        INNER JOIN journal_entries je ON je.id = jl.journal_entry_id
+        INNER JOIN chart_accounts ca ON ca.id = jl.account_id
+        WHERE je.status = 'posted'
+          AND ca.code = '5120'
+          AND je.entry_date::date >= (${sql.raw(startExpr)})::date
+          AND je.entry_date::date < (${sql.raw(endExpr)})::date
+      `,
+      )
+      .catch(() => ({ rows: [{ total: '0' }] })),
+  ]);
+
+  const revenue = Number((revResult.rows[0] as { total?: string } | undefined)?.total ?? 0);
+  const cashCollected = Number((cashResult.rows[0] as { total?: string } | undefined)?.total ?? 0);
+  const expTotal = Number((expResult.rows[0] as { total?: string } | undefined)?.total ?? 0);
   const directorRemuneration = Number(
     (dirRemResult.rows[0] as { total?: string } | undefined)?.total ?? '0',
   );
-  const actualProfit = revenue - expTotal;
-  const pmgShare = Math.max(0, actualProfit) * effectiveRates.pmg_share;
-  const profitPool = actualProfit;
+  const profitPool = revenue - expTotal;
+  const collectionRate = revenue > 0 ? Math.min(100, (cashCollected / revenue) * 100) : 0;
+
   return {
     revenue,
+    cashCollected,
     expenses: expTotal,
-    pmgShare,
+    pmgShare: 0,
     profitPool,
+    collectionRate,
     directorRemuneration,
   };
 }
@@ -584,18 +747,19 @@ export async function getLedgerEntriesByPeriod(
 export async function getMonthlyRevenueByDivisionForYear(
   year: number,
 ): Promise<{ month: string; divisionName: string; total: number }[]> {
-  const result: { month: string; divisionName: string; total: string }[] = await db
-    .select({
-      month: sql<string>`TO_CHAR(${income.date}, 'YYYY-MM')`,
-      divisionName: divisions.name,
-      total: sql<string>`COALESCE(SUM(${income.amount}), '0')`,
-    })
-    .from(income)
-    .innerJoin(divisions, eq(income.divisionId, divisions.id))
-    .where(sql`EXTRACT(YEAR FROM (${income.date} - INTERVAL '2 months')) = ${year}`)
-    .groupBy(sql`TO_CHAR(${income.date}, 'YYYY-MM')`, divisions.name)
-    .orderBy(sql`TO_CHAR(${income.date}, 'YYYY-MM') ASC`, asc(divisions.name));
-  return result.map((r) => ({
+  const result = await db.execute(sql`
+    WITH accrual_rev AS (${accrualRevenueSubquery()})
+    SELECT
+      TO_CHAR(r.dt, 'YYYY-MM') AS month,
+      d.name AS "divisionName",
+      COALESCE(SUM(r.amount), 0) AS total
+    FROM accrual_rev r
+    INNER JOIN divisions d ON d.id = r.division_id
+    WHERE EXTRACT(YEAR FROM (r.dt - INTERVAL '2 months'))::int = ${Number(year)}
+    GROUP BY TO_CHAR(r.dt, 'YYYY-MM'), d.name
+    ORDER BY TO_CHAR(r.dt, 'YYYY-MM') ASC, d.name ASC
+  `);
+  return (result.rows as { month: string; divisionName: string; total: string }[]).map((r) => ({
     month: r.month,
     divisionName: r.divisionName,
     total: Number(r.total),

@@ -44,7 +44,6 @@ describe('ExpenseSnapshot percentage invariant', () => {
               invoicedByDivision={invoicedByDivision as never}
               expensesByDivision={expensesByDivision}
               arByDivision={[]}
-              pmgShareRate={0.25}
             />,
           );
 
@@ -78,7 +77,6 @@ describe('ExpenseSnapshot percentage invariant', () => {
         invoicedByDivision={[]}
         expensesByDivision={[]}
         arByDivision={[]}
-        pmgShareRate={0.25}
       />,
     );
     expect(container.textContent).toContain('No expenses recorded yet.');

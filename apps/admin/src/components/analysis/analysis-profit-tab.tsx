@@ -9,7 +9,7 @@ import type { MonthlyFinancials, BucketBalances } from '@/lib/financial';
 interface AnalysisProfitTabProps {
   revenue: number;
   expenses: number;
-  pmgShare: number;
+  pmgShare?: number;
   profitPool: number;
   ledgerBalances?: BucketBalances;
   monthlyFinancials?: MonthlyFinancials[];
@@ -27,7 +27,7 @@ const nodeToDrillType: Record<string, DrilldownType> = {
 export function AnalysisProfitTab({
   revenue,
   expenses,
-  pmgShare,
+  pmgShare = 0,
   profitPool,
   ledgerBalances,
   currentPeriod,

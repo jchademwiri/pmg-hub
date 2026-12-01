@@ -81,9 +81,11 @@ export function SankeyDiagram({
   };
 
   const isProfitable = profitPool > 0;
-  const retainedPool = profitPool - pmgShare;
+  // PMG Share (25%) is deprecated — retainedPool equals profitPool
+  const retainedPool = profitPool;
+  const showHistoricalPmg = pmgShare > 0;
 
-  // Percentage distribution calculations relative to Gross Cash Receipts
+  // Percentage distribution calculations relative to Accrual Revenue
   const expPct = revenue > 0 ? (expenses / revenue) * 100 : 0;
   const poolPct = revenue > 0 ? (profitPool / revenue) * 100 : 0;
   const pmgPct = revenue > 0 ? (pmgShare / revenue) * 100 : 0;
@@ -97,7 +99,7 @@ export function SankeyDiagram({
   const nodes = [
     {
       id: 'gross',
-      label: 'Gross Cash Receipts',
+      label: 'Accrual Revenue',
       val: revenue,
       pct: '100%',
       x: 50,
@@ -129,7 +131,7 @@ export function SankeyDiagram({
     },
     {
       id: 'pool',
-      label: isProfitable ? 'Total Actual Profit' : 'Net Deficit',
+      label: isProfitable ? 'Net Operating Profit' : 'Net Deficit',
       val: Math.abs(profitPool),
       pct: `${poolPct.toFixed(1)}%`,
       x: 340,
@@ -143,25 +145,29 @@ export function SankeyDiagram({
       pctBg: isProfitable ? '#064e3b' : '#7f1d1d',
       pctColor: isProfitable ? '#34d399' : '#f87171',
     },
-    {
-      id: 'pmg',
-      label: 'PMG Share (25%)',
-      val: pmgShare,
-      pct: `${pmgPct.toFixed(1)}%`,
-      x: 620,
-      y: ledgerBalances ? 90 : 110,
-      w: 160,
-      h: ledgerBalances ? 68 : 48,
-      stroke: '#3b82f6',
-      fill: '#0f172a',
-      labelColor: '#a1a1aa',
-      valColor: '#ffffff',
-      pctBg: '#1e3a8a',
-      pctColor: '#60a5fa',
-      hasBalances: !!ledgerBalances,
-      spent: ledgerBalances?.pmg_share.spent,
-      available: ledgerBalances?.pmg_share.available,
-    },
+    ...(showHistoricalPmg
+      ? [
+          {
+            id: 'pmg',
+            label: 'PMG Share (Historical)',
+            val: pmgShare,
+            pct: `${pmgPct.toFixed(1)}%`,
+            x: 620,
+            y: ledgerBalances ? 90 : 110,
+            w: 160,
+            h: ledgerBalances ? 68 : 48,
+            stroke: '#3b82f6',
+            fill: '#0f172a',
+            labelColor: '#a1a1aa',
+            valColor: '#ffffff',
+            pctBg: '#1e3a8a',
+            pctColor: '#60a5fa',
+            hasBalances: !!ledgerBalances,
+            spent: ledgerBalances?.pmg_share.spent,
+            available: ledgerBalances?.pmg_share.available,
+          },
+        ]
+      : []),
     {
       id: 'net',
       label: retainedPool >= 0 ? 'Retained Profit' : 'Net Deficit',
@@ -198,14 +204,18 @@ export function SankeyDiagram({
       pct: `${poolPct.toFixed(1)}%`,
       stroke: isProfitable ? '#10b981' : '#ef4444',
     },
-    {
-      id: 'link-pool-pmg',
-      source: 'pool',
-      target: 'pmg',
-      val: pmgShare,
-      pct: `${pmgPct.toFixed(1)}%`,
-      stroke: '#3b82f6',
-    },
+    ...(showHistoricalPmg
+      ? [
+          {
+            id: 'link-pool-pmg',
+            source: 'pool',
+            target: 'pmg',
+            val: pmgShare,
+            pct: `${pmgPct.toFixed(1)}%`,
+            stroke: '#3b82f6',
+          },
+        ]
+      : []),
     {
       id: 'link-pool-net',
       source: 'pool',
@@ -264,9 +274,11 @@ export function SankeyDiagram({
 
           {/* Summary Percentage Distribution Badges & Export Button */}
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
-              PMG Share: {pmgPct.toFixed(1)}%
-            </span>
+            {showHistoricalPmg && (
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
+                PMG Share: {pmgPct.toFixed(1)}%
+              </span>
+            )}
             <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
               Expenses: {expPct.toFixed(1)}%
             </span>

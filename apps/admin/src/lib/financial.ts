@@ -1,8 +1,9 @@
 import 'server-only';
 
-import { getActiveRates, type AllocationType } from '@pmg/db';
+import type { AllocationType } from '@pmg/db';
 import {
   getTotalRevenue,
+  getTotalCashCollected,
   getTotalExpenses,
   getRevenueByDivision,
   getExpensesByDivision,
@@ -51,9 +52,11 @@ export type MonthlyBudgetChartRow = {
 export type MoMSnapshot = { metric: string; current: number; previous: number };
 export type FinancialSummary = {
   revenue: number;
+  cashCollected: number;
   expenses: number;
   pmgShare: number;
   profitPool: number;
+  collectionRate: number;
 };
 export type DivisionRevenue = { divisionId?: string; divisionName: string; total: number };
 export type LeadStatusCount = { status: string; count: number };
@@ -85,19 +88,20 @@ export function getYTDLabel(): string {
 
 // ── All-time summary (YTD shortcut for totals) ────────────────────────────────
 export async function getFinancialSummary(): Promise<FinancialSummary> {
-  const [revenue, expenses, rates] = await Promise.all([
+  const [revenue, cashCollected, expenses] = await Promise.all([
     getTotalRevenue(),
+    getTotalCashCollected(),
     getTotalExpenses(),
-    getActiveRates(),
   ]);
-  const actualProfit = revenue - expenses;
-  const pmgShare = Math.max(0, actualProfit) * rates.pmg_share;
-  const profitPool = actualProfit;
+  const profitPool = revenue - expenses;
+  const collectionRate = revenue > 0 ? Math.min(100, (cashCollected / revenue) * 100) : 0;
   return {
     revenue,
+    cashCollected,
     expenses,
-    pmgShare,
+    pmgShare: 0,
     profitPool,
+    collectionRate,
   };
 }
 

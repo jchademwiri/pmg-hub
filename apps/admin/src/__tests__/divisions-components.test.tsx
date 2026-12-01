@@ -14,6 +14,8 @@ function makeDivision(
   overrides: Partial<DivisionWithPnl> & Pick<DivisionWithPnl, 'id' | 'name'>,
 ): DivisionWithPnl {
   return {
+    totalRevenue: 0,
+    totalCashCollected: 0,
     totalIncome: 0,
     totalExpenses: 0,
     netProfit: 0,

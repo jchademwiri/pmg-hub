@@ -44,9 +44,11 @@ import { DashboardShell } from '@/components/dashboard/dashboard-shell';
 
 const emptySummary = {
   revenue: 0,
+  cashCollected: 0,
   expenses: 0,
   pmgShare: 0,
   profitPool: 0,
+  collectionRate: 0,
 };
 
 const emptyWithdrawals = {

@@ -4,38 +4,29 @@ vi.mock('server-only', () => ({}));
 
 vi.mock('@pmg/db', () => ({
   getTotalRevenue: vi.fn(),
+  getTotalCashCollected: vi.fn(),
   getTotalExpenses: vi.fn(),
   getLedgerTotalByAllocation: vi.fn(),
-  getActiveRates: vi.fn().mockResolvedValue({
-    pmg_share: 0.25,
-  }),
-  ACCOUNT_RATES: {
-    pmg_share: 0.25,
-  },
 }));
 
 import {
   getTotalRevenue,
+  getTotalCashCollected,
   getTotalExpenses,
   getLedgerTotalByAllocation,
-  getActiveRates,
 } from '@pmg/db';
 import { getLedgerBalances } from '@/lib/financial';
 
 describe('getLedgerBalances', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(getActiveRates).mockResolvedValue({
-      pmg_share: 0.25,
-    });
   });
 
-  it('calculates available balances correctly for pmg_share', async () => {
-    // Mock revenue and expenses for getFinancialSummary
+  it('returns expected=0 for deprecated pmg_share while preserving historical spent balance', async () => {
     vi.mocked(getTotalRevenue).mockResolvedValue(100000);
-    vi.mocked(getTotalExpenses).mockResolvedValue(40000); // actual profit = 60000, pmg_share expected = 15000
+    vi.mocked(getTotalCashCollected).mockResolvedValue(80000);
+    vi.mocked(getTotalExpenses).mockResolvedValue(40000);
 
-    // Mock ledger totals (spends)
     vi.mocked(getLedgerTotalByAllocation).mockImplementation(async (type) => {
       if (type === 'pmg_share') return 3000;
       return 0;
@@ -43,6 +34,6 @@ describe('getLedgerBalances', () => {
 
     const result = await getLedgerBalances();
 
-    expect(result.pmg_share).toEqual({ expected: 15000, spent: 3000, available: 12000 });
+    expect(result.pmg_share).toEqual({ expected: 0, spent: 3000, available: -3000 });
   });
 });

@@ -9,7 +9,6 @@ type ExpenseSnapshotProps = {
   invoicedByDivision: DivisionRevenue[];
   expensesByDivision: { divisionId?: string; divisionName: string; total: number }[];
   arByDivision: DivisionRevenue[];
-  pmgShareRate: number;
 };
 
 // chart-1..5 are a monochrome sequential palette (same hue, varying lightness) and
@@ -32,7 +31,6 @@ export function ExpenseSnapshot({
   invoicedByDivision,
   expensesByDivision,
   arByDivision,
-  pmgShareRate,
 }: ExpenseSnapshotProps) {
   const receiptsByName = new Map(divisions.map((d) => [d.divisionName, d]));
   const invoicedByName = new Map(invoicedByDivision.map((d) => [d.divisionName, d]));
@@ -72,7 +70,6 @@ export function ExpenseSnapshot({
   }
 
   const totalNet = totalCashReceipts - totalExpenses;
-  const totalPmgShare = Math.max(0, totalNet) * pmgShareRate;
   // Profit is revenue-based (accrual): invoiced revenue − expenses. The cash-based
   // equivalent is already shown as "Net" (cash receipts − expenses).
   const totalProfit = totalRevenue - totalExpenses;
@@ -93,7 +90,6 @@ export function ExpenseSnapshot({
       const expenseTotal = expense?.total ?? 0;
       const arTotal = ar?.total ?? 0;
       const net = cashReceiptsTotal - expenseTotal;
-      const pmgShare = Math.max(0, net) * pmgShareRate;
       const profit = revenueTotal - expenseTotal;
       const pct =
         positiveProfitTotal > 0 ? Math.round((Math.max(0, profit) / positiveProfitTotal) * 100) : 0;
@@ -112,7 +108,6 @@ export function ExpenseSnapshot({
         metrics: [
           { label: 'Revenue', value: revenueTotal, colorClass: 'text-sky-600' },
           { label: 'Cash Receipts', value: cashReceiptsTotal, colorClass: 'text-emerald-600' },
-          { label: 'PMG Share', value: pmgShare, colorClass: 'text-blue-600' },
           { label: 'Accounts Receivable', value: arTotal, colorClass: 'text-violet-600' },
           { label: 'Expenses', value: expenseTotal, colorClass: 'text-red-600' },
           { label: 'Net', value: net, colorClass: net >= 0 ? 'text-emerald-600' : 'text-red-600' },
@@ -127,7 +122,6 @@ export function ExpenseSnapshot({
       totals={[
         { label: 'Revenue', value: totalRevenue, colorClass: 'text-sky-600' },
         { label: 'Cash Receipts', value: totalCashReceipts, colorClass: 'text-emerald-600' },
-        { label: 'PMG Share', value: totalPmgShare, colorClass: 'text-blue-600' },
         { label: 'AR', value: totalAR, colorClass: 'text-violet-600' },
         { label: 'Expenses', value: totalExpenses, colorClass: 'text-red-600' },
         {
