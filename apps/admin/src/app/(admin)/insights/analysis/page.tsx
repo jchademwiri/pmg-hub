@@ -117,7 +117,17 @@ export default async function AnalysisPage(props: { searchParams: Promise<{ year
     overviewResult.status === 'fulfilled'
       ? overviewResult.value
       : {
-          ytd: { currentRevenue: 0, priorRevenue: 0, growthRatePercent: 0 },
+          ytd: {
+            currentRevenue: 0,
+            priorRevenue: 0,
+            growthRatePercent: 0,
+            currentCashCollected: 0,
+            priorCashCollected: 0,
+            collectionRate: 0,
+            currentExpenses: 0,
+            operatingProfit: 0,
+            operatingMarginPercent: 0,
+          },
           averages: { currentAvgInvoice: 0, priorAvgInvoice: 0, currentAvgTransaction: 0 },
           pipeline: { outstandingAR: 0, pendingQuotes: 0, acceptedQuotes: 0, totalPotential: 0 },
         };

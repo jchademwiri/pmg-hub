@@ -94,21 +94,38 @@ export async function getAnalysisOverview(year: number, currentDateStr: string) 
   const currentYTD = getYTDRange(year, currentDateStr);
   const priorYTD = getYTDRange(year - 1, currentDateStr);
 
-  // 1. Current YTD Accrual Revenue
-  const currentYtdRevRes = await db.execute(sql`
-    WITH accrual_rev AS (${analysisAccrualRevenueSubquery()})
-    SELECT COALESCE(SUM(amount), 0) AS total
-    FROM accrual_rev
-    WHERE dt >= ${currentYTD.start}::date AND dt <= ${currentYTD.end}::date
-  `);
-
-  // 2. Prior YTD Accrual Revenue
-  const priorYtdRevRes = await db.execute(sql`
-    WITH accrual_rev AS (${analysisAccrualRevenueSubquery()})
-    SELECT COALESCE(SUM(amount), 0) AS total
-    FROM accrual_rev
-    WHERE dt >= ${priorYTD.start}::date AND dt <= ${priorYTD.end}::date
-  `);
+  // 1. Current & Prior YTD Accrual Revenue, Cash Collected, and Operating Expenses
+  const [currentYtdRevRes, priorYtdRevRes, currentYtdCashRes, priorYtdCashRes, currentYtdExpRes] =
+    await Promise.all([
+      db.execute(sql`
+      WITH accrual_rev AS (${analysisAccrualRevenueSubquery()})
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM accrual_rev
+      WHERE dt >= ${currentYTD.start}::date AND dt <= ${currentYTD.end}::date
+    `),
+      db.execute(sql`
+      WITH accrual_rev AS (${analysisAccrualRevenueSubquery()})
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM accrual_rev
+      WHERE dt >= ${priorYTD.start}::date AND dt <= ${priorYTD.end}::date
+    `),
+      db.execute(sql`
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM income
+      WHERE date::date >= ${currentYTD.start}::date AND date::date <= ${currentYTD.end}::date
+    `),
+      db.execute(sql`
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM income
+      WHERE date::date >= ${priorYTD.start}::date AND date::date <= ${priorYTD.end}::date
+    `),
+      db.execute(sql`
+      WITH opex AS (${analysisOperatingExpensesSubquery()})
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM opex
+      WHERE dt >= ${currentYTD.start}::date AND dt <= ${currentYTD.end}::date
+    `),
+    ]);
 
   const currentYtdAmount = Number(
     (currentYtdRevRes.rows[0] as { total?: string } | undefined)?.total ?? 0,
@@ -116,6 +133,20 @@ export async function getAnalysisOverview(year: number, currentDateStr: string) 
   const priorYtdAmount = Number(
     (priorYtdRevRes.rows[0] as { total?: string } | undefined)?.total ?? 0,
   );
+  const currentYtdCash = Number(
+    (currentYtdCashRes.rows[0] as { total?: string } | undefined)?.total ?? 0,
+  );
+  const priorYtdCash = Number(
+    (priorYtdCashRes.rows[0] as { total?: string } | undefined)?.total ?? 0,
+  );
+  const currentYtdExpenses = Number(
+    (currentYtdExpRes.rows[0] as { total?: string } | undefined)?.total ?? 0,
+  );
+  const currentYtdOperatingProfit = currentYtdAmount - currentYtdExpenses;
+  const currentYtdCollectionRate =
+    currentYtdAmount > 0 ? Math.min(100, (currentYtdCash / currentYtdAmount) * 100) : 0;
+  const currentYtdOperatingMargin =
+    currentYtdAmount > 0 ? (currentYtdOperatingProfit / currentYtdAmount) * 100 : 0;
 
   let yoyGrowth = 0;
   if (priorYtdAmount > 0) {
@@ -317,6 +348,12 @@ export async function getAnalysisOverview(year: number, currentDateStr: string) 
       currentRevenue: currentYtdAmount,
       priorRevenue: priorYtdAmount,
       growthRatePercent: yoyGrowth,
+      currentCashCollected: currentYtdCash,
+      priorCashCollected: priorYtdCash,
+      collectionRate: currentYtdCollectionRate,
+      currentExpenses: currentYtdExpenses,
+      operatingProfit: currentYtdOperatingProfit,
+      operatingMarginPercent: currentYtdOperatingMargin,
     },
     averages: {
       currentAvgInvoice: curAvgInvoice,
