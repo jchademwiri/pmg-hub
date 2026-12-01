@@ -955,10 +955,7 @@ export async function getCashFlowStatement(
   const CASH_CODES = ['1010', '1020', '1030'];
 
   const sumCashBalance = async (dateOp: '<' | '<=', cutoffDate?: string): Promise<number> => {
-    const conds = [
-      eq(journalEntries.status, 'posted'),
-      inArray(chartAccounts.code, CASH_CODES),
-    ];
+    const conds = [eq(journalEntries.status, 'posted'), inArray(chartAccounts.code, CASH_CODES)];
     if (divisionId) conds.push(eq(journalEntries.divisionId, divisionId));
     if (cutoffDate) {
       conds.push(
@@ -994,7 +991,10 @@ export async function getCashFlowStatement(
       credit: sql<string>`COALESCE(${journalLines.credit}::numeric, 0)`,
     })
     .from(journalLines)
-    .innerJoin(journalEntries, and(eq(journalLines.journalEntryId, journalEntries.id), ...periodConds))
+    .innerJoin(
+      journalEntries,
+      and(eq(journalLines.journalEntryId, journalEntries.id), ...periodConds),
+    )
     .innerJoin(chartAccounts, eq(journalLines.accountId, chartAccounts.id));
 
   const byEntry = new Map<string, Array<{ code: string; netCash: number }>>();
@@ -1028,7 +1028,10 @@ export async function getCashFlowStatement(
   }
 
   const operatingActivities: CashFlowCategoryRow[] = [
-    { description: 'Cash Receipts from Customers & Interest', amount: Number(cashReceipts.toFixed(2)) },
+    {
+      description: 'Cash Receipts from Customers & Interest',
+      amount: Number(cashReceipts.toFixed(2)),
+    },
     {
       description: 'Cash Payments for Operating Expenses & Refunds',
       amount: Number(cashOperatingPayments.toFixed(2)),

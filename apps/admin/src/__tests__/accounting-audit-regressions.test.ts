@@ -7,7 +7,11 @@ vi.mock('@/lib/auth', () => ({
   requireRole: vi.fn().mockReturnValue(true),
 }));
 
-const insertedJournalLines: Array<{ debit: string | null; credit: string | null; accountId: string }> = [];
+const insertedJournalLines: Array<{
+  debit: string | null;
+  credit: string | null;
+  accountId: string;
+}> = [];
 const mockEnsureOpenPeriod = vi.fn();
 const mockReopenPeriod = vi.fn();
 const mockChartUpdateSet = vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue({}) });

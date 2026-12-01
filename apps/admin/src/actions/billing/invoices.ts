@@ -1042,8 +1042,7 @@ export async function writeOffInvoice(id: string, reason: string): Promise<{ err
           .where(eq(creditApplications.invoiceId, id)),
       ]);
 
-      const totalAllocated =
-        parseFloat(sumAgg?.sum ?? '0') + parseFloat(creditAgg?.sum ?? '0');
+      const totalAllocated = parseFloat(sumAgg?.sum ?? '0') + parseFloat(creditAgg?.sum ?? '0');
 
       if (!invoice) throw new Error('Invoice not found.');
       if (!['issued', 'overdue', 'partially_paid'].includes(invoice.status)) {
@@ -1167,8 +1166,7 @@ export async function restoreWriteOffInvoice(id: string): Promise<{ error?: stri
           .where(eq(creditApplications.invoiceId, id)),
       ]);
 
-      const totalAllocated =
-        parseFloat(sumAgg?.sum ?? '0') + parseFloat(creditAgg?.sum ?? '0');
+      const totalAllocated = parseFloat(sumAgg?.sum ?? '0') + parseFloat(creditAgg?.sum ?? '0');
       const invoiceTotal = parseFloat(invoice.total);
 
       let restoredStatus: 'paid' | 'partially_paid' | 'overdue' | 'issued';
