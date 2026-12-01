@@ -27,6 +27,8 @@ interface RevenueTrendChartProps {
   currentYear: number;
   currentMonth?: number; // 1-12
   sastYear?: number;
+  yAxisLabel?: string;
+  primaryColor?: string;
 }
 
 export function RevenueTrendChart({
@@ -35,6 +37,8 @@ export function RevenueTrendChart({
   currentYear,
   currentMonth,
   sastYear,
+  yAxisLabel,
+  primaryColor = '#10b981',
 }: RevenueTrendChartProps) {
   const [mode, setMode] = useState<'accrual' | 'cash'>('accrual');
   const currentKey = String(currentYear);
@@ -132,7 +136,9 @@ export function RevenueTrendChart({
               tick={{ fill: '#94a3b8' }}
             >
               <Label
-                value={mode === 'cash' ? 'Cash Collected (ZAR)' : 'Accrual Revenue (ZAR)'}
+                value={
+                  yAxisLabel ?? (mode === 'cash' ? 'Cash Collected (ZAR)' : 'Accrual Revenue (ZAR)')
+                }
                 angle={-90}
                 position="insideLeft"
                 offset={10}
@@ -161,7 +167,7 @@ export function RevenueTrendChart({
               type="monotone"
               name={`FY ${currentYear}`}
               dataKey={currentKey}
-              stroke="#10b981"
+              stroke={primaryColor}
               strokeWidth={3}
               activeDot={{ r: 6 }}
               connectNulls={false}

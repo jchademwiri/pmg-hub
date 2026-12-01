@@ -217,6 +217,25 @@ export default async function AnalysisPage(props: { searchParams: Promise<{ year
               />
             </CardContent>
           </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>3-Year Cash Collected Trend</CardTitle>
+              <CardDescription>
+                Monthly cash collected (payments received) overlaid across financial years.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="h-[400px]">
+              <RevenueTrendChart
+                data={monthlyCashCollected}
+                currentYear={selectedYear}
+                currentMonth={month + 1}
+                sastYear={year}
+                yAxisLabel="Cash Collected (ZAR)"
+                primaryColor="#3b82f6"
+              />
+            </CardContent>
+          </Card>
         </TabsContent>
 
         {/* ── Net Profit Tab ─────────────────────────────────────────────── */}
