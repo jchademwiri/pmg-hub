@@ -6,11 +6,13 @@ import {
   getDistinctExpenseMonths,
   getAllClients,
   getExpenseMonthlySummaries,
+  getPendingExpenseDrafts,
 } from '@pmg/db';
 import { ExpensesKpiCards } from './expenses-kpi-cards';
 import { createExpense, updateExpense, deleteExpense } from '@/app/actions/expenses';
 import { ExpenseFilterBar } from '@/components/expenses/expense-filter-bar';
-import { formatZAR } from '@/lib/format';
+import { PendingReceiptsQueue } from '@/components/expenses/pending-receipts-queue';
+import { formatZAR, getSASTToday } from '@/lib/format';
 import { SetPageTotal } from '@/components/navigation/page-header-context';
 import { ExpensesHeader } from './expenses-header';
 import { LazyExpensesTable } from './lazy-expenses-table';
@@ -50,7 +52,7 @@ export default async function ExpensePage({ searchParams }: ExpensePageProps) {
   const { currentMonths, previousYearGroup } = generateFinancialYearGroups();
   const [currentYear, currentMonth] = currentMonthStr.split('-').map(Number);
 
-  const [currentMonthResult, divisions, categoryObjects, months, clients, minDate] =
+  const [currentMonthResult, divisions, categoryObjects, months, clients, minDate, pendingDrafts] =
     await Promise.all([
       getAllExpenses({ month: currentMonthStr, ...filters }, { page: 1, pageSize: 5000 }),
       getAllDivisions(),
@@ -58,6 +60,7 @@ export default async function ExpensePage({ searchParams }: ExpensePageProps) {
       getDistinctExpenseMonths(),
       getAllClients(),
       getMinAllowedDate(),
+      getPendingExpenseDrafts(),
     ]);
 
   const categories = categoryObjects.map((c) => c.name);
@@ -103,6 +106,15 @@ export default async function ExpensePage({ searchParams }: ExpensePageProps) {
           currentClientId={filters.clientId}
         />
       </ExpensesHeader>
+
+      {/* Pending Quick Snap Receipts Approval Queue */}
+      <PendingReceiptsQueue
+        drafts={pendingDrafts}
+        divisions={divisions}
+        categories={categories}
+        minDate={minDate}
+        todayStr={getSASTToday()}
+      />
 
       {/* Metrics Overview */}
       <ExpensesKpiCards

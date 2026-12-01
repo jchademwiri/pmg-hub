@@ -1,5 +1,12 @@
 import { db } from '../client';
-import { expenses, divisions, clients, expenseCategories, chartAccounts } from '../schema/index';
+import {
+  expenses,
+  expenseDrafts,
+  divisions,
+  clients,
+  expenseCategories,
+  chartAccounts,
+} from '../schema/index';
 import { ExpenseCategory } from '../schema/expense-categories';
 import { sql, eq, desc, asc, and } from 'drizzle-orm';
 
@@ -262,4 +269,80 @@ export async function getExpenseMonthlySummaries(
     totalCategorized: Number(r.totalCategorized),
     totalUncategorized: Number(r.totalUncategorized),
   }));
+}
+
+export type ExpenseDraftRow = {
+  id: string;
+  status: string;
+  date: string;
+  divisionId: string | null;
+  divisionName: string | null;
+  category: string | null;
+  description: string | null;
+  amount: string | null;
+  receiptUrl: string | null;
+  receiptFileName: string | null;
+  receiptFileSize: string | null;
+  submittedAt: Date;
+  reviewedBy: string | null;
+  reviewedAt: Date | null;
+  approvedExpenseId: string | null;
+};
+
+/**
+ * Returns all pending expense drafts submitted via Quick Receipt Snap,
+ * ordered newest first.
+ */
+export async function getPendingExpenseDrafts(): Promise<ExpenseDraftRow[]> {
+  return db
+    .select({
+      id: expenseDrafts.id,
+      status: expenseDrafts.status,
+      date: sql<string>`${expenseDrafts.date}::text`,
+      divisionId: expenseDrafts.divisionId,
+      divisionName: divisions.name,
+      category: expenseDrafts.category,
+      description: expenseDrafts.description,
+      amount: expenseDrafts.amount,
+      receiptUrl: expenseDrafts.receiptUrl,
+      receiptFileName: expenseDrafts.receiptFileName,
+      receiptFileSize: expenseDrafts.receiptFileSize,
+      submittedAt: expenseDrafts.submittedAt,
+      reviewedBy: expenseDrafts.reviewedBy,
+      reviewedAt: expenseDrafts.reviewedAt,
+      approvedExpenseId: expenseDrafts.approvedExpenseId,
+    })
+    .from(expenseDrafts)
+    .leftJoin(divisions, eq(expenseDrafts.divisionId, divisions.id))
+    .where(eq(expenseDrafts.status, 'pending'))
+    .orderBy(desc(expenseDrafts.submittedAt));
+}
+
+/**
+ * Returns a single expense draft by id, or null if not found.
+ */
+export async function getExpenseDraftById(id: string): Promise<ExpenseDraftRow | null> {
+  const result = await db
+    .select({
+      id: expenseDrafts.id,
+      status: expenseDrafts.status,
+      date: sql<string>`${expenseDrafts.date}::text`,
+      divisionId: expenseDrafts.divisionId,
+      divisionName: divisions.name,
+      category: expenseDrafts.category,
+      description: expenseDrafts.description,
+      amount: expenseDrafts.amount,
+      receiptUrl: expenseDrafts.receiptUrl,
+      receiptFileName: expenseDrafts.receiptFileName,
+      receiptFileSize: expenseDrafts.receiptFileSize,
+      submittedAt: expenseDrafts.submittedAt,
+      reviewedBy: expenseDrafts.reviewedBy,
+      reviewedAt: expenseDrafts.reviewedAt,
+      approvedExpenseId: expenseDrafts.approvedExpenseId,
+    })
+    .from(expenseDrafts)
+    .leftJoin(divisions, eq(expenseDrafts.divisionId, divisions.id))
+    .where(eq(expenseDrafts.id, id));
+
+  return result[0] ?? null;
 }

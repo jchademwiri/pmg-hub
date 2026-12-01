@@ -51,7 +51,9 @@
         "baseURL",
         "GOOGLE_GENERATIVE_AI_API_KEY",
         "LUNO_API_KEY_ID",
-        "LUNO_API_KEY_SECRET"
+        "LUNO_API_KEY_SECRET",
+        "QUICK_SNAP_PIN",
+        "QUICK_SNAP_SECRET"
       ]
     },
     "lint": {
