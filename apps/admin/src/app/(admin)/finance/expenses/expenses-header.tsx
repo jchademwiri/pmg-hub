@@ -1,7 +1,8 @@
 'use client';
 
 import * as React from 'react';
-import { Plus } from 'lucide-react';
+import Link from 'next/link';
+import { Camera, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -59,6 +60,11 @@ export function ExpensesHeader({
           initialCategory={initialCategory}
           initialClientId={initialClientId}
         />
+        <Button variant="outline" size="sm" asChild>
+          <Link href="/snap">
+            <Camera className="h-4 w-4 mr-2" /> Quick Snap
+          </Link>
+        </Button>
         <Button onClick={() => setIsOpen(true)} size="sm">
           <Plus className="h-4 w-4 mr-2" /> Add Expense
         </Button>

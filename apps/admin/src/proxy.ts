@@ -43,8 +43,8 @@ function isRateLimited(ip: string): boolean {
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
 
-  // Rate limit auth endpoints
-  if (pathname.startsWith('/api/auth/')) {
+  // Rate limit auth and Quick Receipt Snap endpoints
+  if (pathname.startsWith('/api/auth/') || pathname.startsWith('/api/quick-snap/')) {
     const ip =
       request.headers.get('x-forwarded-for') ?? request.headers.get('x-real-ip') ?? 'unknown';
     if (isRateLimited(ip)) {
@@ -52,12 +52,15 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     }
   }
 
-  // Allow auth and cron routes through. Cron routes enforce CRON_SECRET internally.
+  // Allow auth, cron, and PIN-gated Quick Receipt Snap routes through.
+  // Cron routes enforce CRON_SECRET and Quick Snap enforces 6-digit PIN / signed cookie internally.
   if (
     pathname === '/login' ||
     pathname.startsWith('/login/') ||
     pathname.startsWith('/api/auth/') ||
-    pathname.startsWith('/api/cron/')
+    pathname.startsWith('/api/cron/') ||
+    pathname === '/snap' ||
+    pathname.startsWith('/api/quick-snap/')
   ) {
     return NextResponse.next();
   }

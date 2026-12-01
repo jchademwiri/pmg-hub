@@ -23,6 +23,7 @@ const mockGetAllExpenseCategories = vi.fn();
 const mockGetDistinctExpenseMonths = vi.fn();
 const mockGetAllClients = vi.fn();
 const mockGetExpenseMonthlySummaries = vi.fn();
+const mockGetPendingExpenseDrafts = vi.fn().mockResolvedValue([]);
 
 vi.mock('@pmg/db', () => ({
   getAllExpenses: (...args: unknown[]) => mockGetAllExpenses(...args),
@@ -31,6 +32,7 @@ vi.mock('@pmg/db', () => ({
   getDistinctExpenseMonths: (...args: unknown[]) => mockGetDistinctExpenseMonths(...args),
   getAllClients: (...args: unknown[]) => mockGetAllClients(...args),
   getExpenseMonthlySummaries: (...args: unknown[]) => mockGetExpenseMonthlySummaries(...args),
+  getPendingExpenseDrafts: (...args: unknown[]) => mockGetPendingExpenseDrafts(...args),
 }));
 
 const mockGetMinAllowedDate = vi.fn().mockResolvedValue('2026-01-01');

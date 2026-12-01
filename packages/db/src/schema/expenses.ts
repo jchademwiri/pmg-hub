@@ -47,3 +47,45 @@ export const expensesRelations = relations(expenses, ({ one }) => ({
     references: [clients.id],
   }),
 }));
+
+export const expenseDrafts = pgTable(
+  'expense_drafts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    status: text('status').notNull().default('pending'), // 'pending' | 'approved' | 'rejected'
+    date: date('date').notNull(),
+    divisionId: uuid('division_id').references(() => divisions.id, { onDelete: 'set null' }),
+    category: text('category'),
+    description: text('description'),
+    amount: numeric('amount', { precision: 12, scale: 2 }), // Optional on mobile snap; required on approval
+    receiptUrl: text('receipt_url'),
+    receiptFileName: text('receipt_file_name'),
+    receiptFileSize: numeric('receipt_file_size'),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }).defaultNow().notNull(),
+    reviewedBy: text('reviewed_by'),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    approvedExpenseId: uuid('approved_expense_id').references(() => expenses.id, {
+      onDelete: 'set null',
+    }),
+  },
+  (t) => [
+    check('expense_drafts_amount_positive', sql`${t.amount} IS NULL OR ${t.amount} > 0`),
+    check('expense_drafts_status_valid', sql`${t.status} IN ('pending', 'approved', 'rejected')`),
+    index('expense_drafts_status_submitted_idx').on(t.status, t.submittedAt),
+    index('expense_drafts_division_id_idx').on(t.divisionId),
+  ],
+);
+
+export type ExpenseDraft = typeof expenseDrafts.$inferSelect;
+export type NewExpenseDraft = typeof expenseDrafts.$inferInsert;
+
+export const expenseDraftsRelations = relations(expenseDrafts, ({ one }) => ({
+  division: one(divisions, {
+    fields: [expenseDrafts.divisionId],
+    references: [divisions.id],
+  }),
+  approvedExpense: one(expenses, {
+    fields: [expenseDrafts.approvedExpenseId],
+    references: [expenses.id],
+  }),
+}));
