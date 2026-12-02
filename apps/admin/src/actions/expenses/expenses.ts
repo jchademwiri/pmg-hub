@@ -11,12 +11,17 @@ import {
   updateExpenseJournalEntry,
 } from '@/lib/accounting/posting';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 import { uploadReceiptToR2 } from '@/lib/r2';
 import { ExpenseSchema } from './schemas';
 
 export async function createExpense(formData: FormData): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const raw = Object.fromEntries(formData);
     const result = ExpenseSchema.safeParse(raw);
     if (!result.success) {
@@ -86,8 +91,12 @@ export async function createExpense(formData: FormData): Promise<{ error?: strin
 }
 
 export async function updateExpense(id: string, formData: FormData): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const raw = Object.fromEntries(formData);
     const result = ExpenseSchema.safeParse(raw);
     if (!result.success) {
@@ -155,8 +164,12 @@ export async function updateExpense(id: string, formData: FormData): Promise<{ e
 }
 
 export async function deleteExpense(id: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const existing = await getExpenseById(id);
     if (!existing) return { error: 'Record not found.' };
 

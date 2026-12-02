@@ -14,6 +14,7 @@ import {
   ensureComplianceDocumentType,
 } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 
 const ComplianceSchema = z.object({
   clientId: z.string().uuid(),
@@ -54,6 +55,9 @@ async function resolveAndPersistDocumentType(
 
 export async function addComplianceRecord(formData: FormData): Promise<{ error?: string }> {
   const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
   try {
     const raw = Object.fromEntries(formData) as Record<string, string>;
@@ -95,7 +99,10 @@ export async function updateComplianceRecord(
   id: string,
   formData: FormData,
 ): Promise<{ error?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
   try {
     const raw = Object.fromEntries(formData) as Record<string, string>;
@@ -135,7 +142,10 @@ export async function deleteComplianceRecord(
   id: string,
   clientId: string,
 ): Promise<{ error?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
   try {
     await dbDeleteComplianceRecord(id);
@@ -157,7 +167,10 @@ export async function deleteComplianceRecord(
 export async function createComplianceDocumentType(
   formData: FormData,
 ): Promise<{ error?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
   try {
     const raw = Object.fromEntries(formData) as Record<string, string>;
@@ -201,7 +214,10 @@ export async function updateComplianceDocumentType(
   id: string,
   formData: FormData,
 ): Promise<{ error?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
   try {
     const raw = Object.fromEntries(formData) as Record<string, string>;
@@ -259,7 +275,10 @@ export async function toggleComplianceDocumentTypeActive(
   id: string,
   isActive: boolean,
 ): Promise<{ error?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
   try {
     await db
@@ -277,7 +296,10 @@ export async function toggleComplianceDocumentTypeActive(
 }
 
 export async function deleteComplianceDocumentType(id: string): Promise<{ error?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
   try {
     const rows = await db

@@ -21,6 +21,7 @@ import {
 } from '@pmg/db';
 import { getNextDocumentNumber } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 import {
   postInvoiceIssueJournalEntry,
   voidInvoiceJournalEntries,
@@ -55,7 +56,7 @@ function calcTotals(
   discountType?: 'percent' | 'amount' | null,
   discountValue?: number | null,
 ) {
-  let subtotal = 0;
+  let subtotalCents = 0;
   for (const item of lineItems) {
     const rawTotal = item.quantity * item.unitPrice;
     const itemDiscountVal = item.discountValue ?? 0;
@@ -65,25 +66,29 @@ function calcTotals(
         : item.discountType === 'amount'
           ? Math.min(itemDiscountVal, rawTotal)
           : 0;
-    // Round each line the same way it's rounded when stored as `lineTotal`
-    // (see the billingLineItems insert below), so the header subtotal always
-    // foots exactly to the sum of the displayed line totals.
-    subtotal += Math.round((rawTotal - itemDiscountAmount) * 100) / 100;
+    // Round each line to integer cents the same way `lineTotal` is stored,
+    // preventing IEEE-754 drift and keeping subtotal + VAT == total.
+    subtotalCents += Math.round((rawTotal - itemDiscountAmount) * 100);
   }
 
   const discountVal = discountValue ?? 0;
-  const discountAmount =
+  const discountCents =
     discountType === 'percent'
-      ? subtotal * (discountVal / 100)
+      ? Math.round(subtotalCents * (discountVal / 100))
       : discountType === 'amount'
-        ? Math.min(discountVal, subtotal)
+        ? Math.min(Math.round(discountVal * 100), subtotalCents)
         : 0;
 
-  const vatBase = subtotal - discountAmount;
-  const vatAmount = vatEnabled ? vatBase * 0.15 : 0;
-  const total = vatBase + vatAmount;
+  const vatBaseCents = subtotalCents - discountCents;
+  const vatCents = vatEnabled ? Math.round(vatBaseCents * 0.15) : 0;
+  const totalCents = vatBaseCents + vatCents;
 
-  return { subtotal, discountAmount, vatAmount, total };
+  return {
+    subtotal: subtotalCents / 100,
+    discountAmount: discountCents / 100,
+    vatAmount: vatCents / 100,
+    total: totalCents / 100,
+  };
 }
 
 // ── createInvoice ─────────────────────────────────────────────────────────────
@@ -91,9 +96,12 @@ function calcTotals(
 export async function createInvoice(
   data: CreateInvoiceInput,
 ): Promise<{ error?: string; id?: string }> {
-  try {
-    const session = await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const parsed = CreateInvoiceSchema.safeParse(data);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Validation error' };
@@ -140,7 +148,7 @@ export async function createInvoice(
       discountType,
       discountValue,
     );
-    const year = new Date(invoiceDate).getFullYear();
+    const year = Number(invoiceDate.slice(0, 4)) || getSASTParts().year;
     const documentNumber = await getNextDocumentNumber(divisionId, 'invoice', year);
 
     const db = getDb();
@@ -234,9 +242,12 @@ export async function updateInvoice(
   id: string,
   data: CreateInvoiceInput,
 ): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const parsed = CreateInvoiceSchema.safeParse(data);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Validation error' };
@@ -411,7 +422,7 @@ export async function updateInvoice(
       const journalResult = await updateInvoiceJournalEntry({
         invoiceId: id,
         newAmount: total,
-        subtotal: Number((subtotal - discountAmount).toFixed(2)),
+        subtotal: Math.max(0, Number((subtotal - discountAmount).toFixed(2))),
         vatAmount,
         vatEnabled: Boolean(vatEnabled),
         date: invoiceDate,
@@ -445,9 +456,12 @@ export async function updateInvoice(
 export async function convertQuoteToInvoice(
   quotationId: string,
 ): Promise<{ error?: string; id?: string }> {
-  try {
-    const session = await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const db = getDb();
 
     // Load quote - can be accepted or expired (matching Sage accounting workflow)
@@ -599,7 +613,10 @@ export async function convertQuoteToInvoice(
  * Used by issueInvoice (UI action) and sendDocumentEmailAction.
  */
 export async function issueInvoiceInternal(id: string): Promise<{ error?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
   const db = getDb();
 
   return await db
@@ -638,12 +655,18 @@ export async function issueInvoiceInternal(id: string): Promise<{ error?: string
 
       // Auto-post: Dr AR (1100) / Cr Revenue (4010) + Cr VAT Output (2150) if enabled
       // — within the same transaction so if the journal entry fails, the status update is rolled back
-      const netSubtotal =
-        parseFloat(invoiceLocked.subtotal) - parseFloat(invoiceLocked.discountAmount || '0');
+      const netSubtotal = Math.max(
+        0,
+        Number(
+          (
+            parseFloat(invoiceLocked.subtotal) - parseFloat(invoiceLocked.discountAmount || '0')
+          ).toFixed(2),
+        ),
+      );
       const journalResult = await postInvoiceIssueJournalEntry({
         invoiceId: id,
         amount: parseFloat(invoiceLocked.total),
-        subtotal: Number(netSubtotal.toFixed(2)),
+        subtotal: netSubtotal,
         vatAmount: parseFloat(invoiceLocked.vatAmount || '0'),
         vatEnabled: Boolean(invoiceLocked.vatEnabled),
         date: invoiceLocked.invoiceDate,
@@ -673,8 +696,12 @@ export async function issueInvoiceInternal(id: string): Promise<{ error?: string
  * and revalidates cached paths. Used by UI buttons.
  */
 export async function issueInvoice(id: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const result = await issueInvoiceInternal(id);
     if (result.error) return result;
 
@@ -693,15 +720,21 @@ export async function issueInvoice(id: string): Promise<{ error?: string }> {
 // ── markInvoicePaid ───────────────────────────────────────────────────────────
 
 export async function markInvoicePaid(id: string): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const db = getDb();
     const [invoice] = await db.select().from(invoices).where(eq(invoices.id, id));
 
     if (!invoice) return { error: 'Invoice not found.' };
     if (invoice.status === 'paid') return { error: 'Invoice is already paid.' };
     if (invoice.status === 'void') return { error: 'Cannot mark a voided invoice as paid.' };
+    if (invoice.status === 'draft') {
+      return { error: 'Issue the invoice before marking it as paid.' };
+    }
     if (!invoice.clientId) {
       return { error: 'A client must be set before marking as paid.' };
     }
@@ -741,8 +774,36 @@ export async function markInvoicePaid(id: string): Promise<{ error?: string }> {
           throw new InvoiceValidationError('Invoice is already paid.');
         if (invoiceLocked.status === 'void')
           throw new InvoiceValidationError('Cannot mark a voided invoice as paid.');
+        if (invoiceLocked.status === 'draft')
+          throw new InvoiceValidationError('Issue the invoice before marking it as paid.');
         if (!invoiceLocked.clientId)
           throw new InvoiceValidationError('A client must be set before marking as paid.');
+
+        const [[paidAgg], [creditAgg]] = await Promise.all([
+          tx
+            .select({ sum: sql<string>`coalesce(sum(${paymentAllocations.amount}), 0)` })
+            .from(paymentAllocations)
+            .where(eq(paymentAllocations.invoiceId, id)),
+          tx
+            .select({ sum: sql<string>`coalesce(sum(${creditApplications.amount}), 0)` })
+            .from(creditApplications)
+            .where(eq(creditApplications.invoiceId, id)),
+        ]);
+
+        const invoiceTotal = parseFloat(invoiceLocked.total);
+        const alreadyPaid = parseFloat(paidAgg?.sum ?? '0');
+        const alreadyCredited = parseFloat(creditAgg?.sum ?? '0');
+        const writtenOff = parseFloat(invoiceLocked.writeOffAmount || '0');
+        const remainingBalance = Math.max(
+          0,
+          Number((invoiceTotal - alreadyPaid - alreadyCredited - writtenOff).toFixed(2)),
+        );
+
+        if (remainingBalance <= 0) {
+          throw new InvoiceValidationError('Invoice has no remaining balance to pay.');
+        }
+
+        const remainingStr = remainingBalance.toFixed(2);
 
         const [row] = await tx
           .insert(income)
@@ -751,7 +812,7 @@ export async function markInvoicePaid(id: string): Promise<{ error?: string }> {
             divisionId: invoiceLocked.divisionId!,
             clientId: invoiceLocked.clientId!,
             description,
-            amount: invoiceLocked.total!,
+            amount: remainingStr,
           })
           .returning({ id: income.id });
 
@@ -763,7 +824,7 @@ export async function markInvoicePaid(id: string): Promise<{ error?: string }> {
         await tx.insert(paymentAllocations).values({
           incomeId: row.id,
           invoiceId: id,
-          amount: invoiceLocked.total!,
+          amount: remainingStr,
         });
 
         await tx
@@ -781,7 +842,7 @@ export async function markInvoicePaid(id: string): Promise<{ error?: string }> {
         // period) rolls back the whole payment instead of leaving it unbacked.
         const journalResult = await postPaymentJournalEntries({
           incomeId: row.id,
-          amount: parseFloat(invoiceLocked.total),
+          amount: remainingBalance,
           date: paymentDate,
           description,
           divisionId: invoiceLocked.divisionId,
@@ -886,8 +947,12 @@ async function voidInvoiceInternal(id: string): Promise<{ error?: string }> {
 }
 
 export async function voidInvoice(id: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const result = await voidInvoiceInternal(id);
     if (result.error) return result;
 
@@ -908,9 +973,12 @@ export async function voidInvoice(id: string): Promise<{ error?: string }> {
 export async function bulkIssueInvoices(
   ids: string[],
 ): Promise<{ error?: string; successCount?: number; failedIds?: string[] }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     if (ids.length === 0) return { successCount: 0 };
 
     const db = getDb();
@@ -957,9 +1025,12 @@ export async function bulkIssueInvoices(
 export async function bulkVoidInvoices(
   ids: string[],
 ): Promise<{ error?: string; successCount?: number; failedIds?: string[] }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     if (ids.length === 0) return { successCount: 0 };
 
     const db = getDb();
@@ -1006,7 +1077,10 @@ export async function bulkVoidInvoices(
 // ── writeOffInvoice ──────────────────────────────────────────────────────────
 
 export async function writeOffInvoice(id: string, reason: string): Promise<{ error?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
   try {
     const db = getDb();
@@ -1029,8 +1103,12 @@ export async function writeOffInvoice(id: string, reason: string): Promise<{ err
         .from(invoices)
         .where(eq(invoices.id, id))
         .for('update');
+      if (!invoice) throw new Error('Invoice not found.');
+      if (!['issued', 'overdue', 'partially_paid'].includes(invoice.status)) {
+        throw new Error('Only issued, overdue, or partially paid invoices can be written off.');
+      }
 
-      // Calculate combined payment + credit allocations within the transaction
+      // Calculate total allocations (cash + credit notes) within transaction under lock
       const [[sumAgg], [creditAgg]] = await Promise.all([
         tx
           .select({ sum: sql<string>`coalesce(sum(${paymentAllocations.amount}), 0)` })
@@ -1044,13 +1122,8 @@ export async function writeOffInvoice(id: string, reason: string): Promise<{ err
 
       const totalAllocated = parseFloat(sumAgg?.sum ?? '0') + parseFloat(creditAgg?.sum ?? '0');
 
-      if (!invoice) throw new Error('Invoice not found.');
-      if (!['issued', 'overdue', 'partially_paid'].includes(invoice.status)) {
-        throw new Error('Only issued, overdue, or partially paid invoices can be written off.');
-      }
-
       const total = parseFloat(invoice.total);
-      const outstanding = Math.max(0, total - totalAllocated);
+      const outstanding = Math.max(0, Number((total - totalAllocated).toFixed(2)));
 
       if (outstanding <= 0) {
         throw new Error('Invoice has no outstanding balance to write off.');
@@ -1124,7 +1197,10 @@ export async function fetchInvoicesByYear(year: number, divisionId?: string, sta
 // ── restoreWriteOffInvoice ──────────────────────────────────────────────────
 
 export async function restoreWriteOffInvoice(id: string): Promise<{ error?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
   try {
     const db = getDb();
@@ -1147,7 +1223,8 @@ export async function restoreWriteOffInvoice(id: string): Promise<{ error?: stri
           writeOffAmount: invoices.writeOffAmount,
         })
         .from(invoices)
-        .where(eq(invoices.id, id));
+        .where(eq(invoices.id, id))
+        .for('update');
 
       if (!invoice) throw new Error('Invoice not found.');
       const currentWriteOff = parseFloat(invoice.writeOffAmount ?? '0');
@@ -1212,9 +1289,12 @@ export async function restoreWriteOffInvoice(id: string): Promise<{ error?: stri
 // ── duplicateInvoice ────────────────────────────────────────────────────────
 
 export async function duplicateInvoice(id: string): Promise<{ error?: string; id?: string }> {
-  try {
-    const session = await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const source = await getInvoiceById(id);
     if (!source) return { error: 'Invoice not found.' };
 

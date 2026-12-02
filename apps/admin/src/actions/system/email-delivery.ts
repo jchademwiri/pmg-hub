@@ -16,6 +16,7 @@ import {
 import { issueInvoiceInternal } from '@/actions/billing/invoices';
 import { generateReceiptNumber } from '@pmg/utils';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 import { fmtDate } from '@/lib/format';
 import {
   createEmailClient,
@@ -143,9 +144,12 @@ export async function getDocumentEmailPreviewAction(rawPayload: unknown): Promis
   html?: string;
   error?: string;
 }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { success: false, error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const parsed = EmailPreviewPayloadSchema.safeParse(rawPayload);
     if (!parsed.success) {
       return {
@@ -380,11 +384,13 @@ export async function getDocumentEmailPreviewAction(rawPayload: unknown): Promis
 }
 
 export async function sendDocumentEmailAction(rawPayload: unknown) {
-  try {
-    // 1. Verify active session
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
-    // 2. Validate payload input
+  try {
+    // 1. Validate payload input
     const parsed = EmailPayloadSchema.safeParse(rawPayload);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Invalid request parameters.' };
@@ -886,9 +892,12 @@ const ReceiptEmailPayloadSchema = z.object({
 });
 
 export async function sendReceiptEmailAction(rawPayload: unknown) {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const parsed = ReceiptEmailPayloadSchema.safeParse(rawPayload);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Invalid request parameters.' };
@@ -1027,9 +1036,12 @@ export async function getReceiptEmailPreviewAction(rawPayload: unknown): Promise
   html?: string;
   error?: string;
 }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { success: false, error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const parsed = z
       .object({
         incomeId: z.string().uuid(),

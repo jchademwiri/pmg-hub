@@ -1,7 +1,6 @@
 import * as React from 'react';
-import { getPortalSessionOrRedirect } from '@/lib/portal-session';
+import { getScopedPortalDb } from '@/lib/portal-session';
 import {
-  getDb,
   invoices,
   paymentAllocations,
   creditApplications,
@@ -29,82 +28,81 @@ interface PageProps {
 }
 
 export default async function StatementsPage({ searchParams }: PageProps) {
-  const { client } = await getPortalSessionOrRedirect();
+  const { client, run } = await getScopedPortalDb();
   const { period } = await searchParams;
-  const db = getDb();
 
   const currentPeriod = period || 'all';
 
-  // Fetch all non-draft, non-void invoices
-  const allInvoices = await db
-    .select()
-    .from(invoices)
-    .where(
-      and(
-        eq(invoices.clientId, client.id),
-        ne(invoices.status, 'draft'),
-        ne(invoices.status, 'void'),
-      ),
-    )
-    .orderBy(desc(invoices.invoiceDate));
-
-  // Fetch all recorded payments (income)
-  const allPayments = await db
-    .select()
-    .from(income)
-    .where(eq(income.clientId, client.id))
-    .orderBy(desc(income.date));
-
-  // Resolve division per client & statement invoices (prioritize client.divisionId first)
-  const effectiveDivisionId = client.divisionId ?? (allInvoices[0]?.divisionId || null);
-  let division = null;
-  let divSettings = null;
-
-  if (effectiveDivisionId) {
-    const [fetchedDivision] = await db
-      .select()
-      .from(divisions)
-      .where(eq(divisions.id, effectiveDivisionId))
-      .limit(1);
-    division = fetchedDivision;
-
-    const [fetchedSettings] = await db
-      .select()
-      .from(divisionBillingSettings)
-      .where(eq(divisionBillingSettings.divisionId, effectiveDivisionId))
-      .limit(1);
-    divSettings = fetchedSettings;
-  }
-
-  if (!division) {
-    const [firstDivision] = await db.select().from(divisions).limit(1);
-    division = firstDivision;
-
-    if (firstDivision) {
-      const [firstSettings] = await db
+  const { allInvoices, allPayments, division, divSettings, allocations, creditApps } = await run(
+    async (db) => {
+      // Fetch all non-draft, non-void invoices (capped)
+      const invRows = await db
         .select()
-        .from(divisionBillingSettings)
-        .where(eq(divisionBillingSettings.divisionId, firstDivision.id))
-        .limit(1);
-      divSettings = firstSettings;
-    }
-  }
+        .from(invoices)
+        .where(
+          and(
+            eq(invoices.clientId, client.id),
+            ne(invoices.status, 'draft'),
+            ne(invoices.status, 'void'),
+          ),
+        )
+        .orderBy(desc(invoices.invoiceDate))
+        .limit(500);
 
-  // Fetch payment allocations and credit applications for these invoices to calculate remaining balances
-  const invoiceIds = allInvoices.map((inv) => inv.id);
-  const [allocations, creditApps] =
-    invoiceIds.length > 0
-      ? await Promise.all([
-          db
-            .select()
-            .from(paymentAllocations)
-            .where(inArray(paymentAllocations.invoiceId, invoiceIds)),
-          db
-            .select()
-            .from(creditApplications)
-            .where(inArray(creditApplications.invoiceId, invoiceIds)),
-        ])
-      : [[], []];
+      // Fetch all recorded payments (income, capped)
+      const payRows = await db
+        .select()
+        .from(income)
+        .where(eq(income.clientId, client.id))
+        .orderBy(desc(income.date))
+        .limit(500);
+
+      // Resolve division per client & statement invoices (prioritize client.divisionId first)
+      const effectiveDivisionId = client.divisionId ?? (invRows[0]?.divisionId || null);
+      let divRow = null;
+      let settingsRow = null;
+
+      if (effectiveDivisionId) {
+        const [fetchedDivision] = await db
+          .select()
+          .from(divisions)
+          .where(eq(divisions.id, effectiveDivisionId))
+          .limit(1);
+        divRow = fetchedDivision ?? null;
+
+        const [fetchedSettings] = await db
+          .select()
+          .from(divisionBillingSettings)
+          .where(eq(divisionBillingSettings.divisionId, effectiveDivisionId))
+          .limit(1);
+        settingsRow = fetchedSettings ?? null;
+      }
+
+      const invoiceIds = invRows.map((inv) => inv.id);
+      const [allocRows, creditAppRows] =
+        invoiceIds.length > 0
+          ? await Promise.all([
+              db
+                .select()
+                .from(paymentAllocations)
+                .where(inArray(paymentAllocations.invoiceId, invoiceIds)),
+              db
+                .select()
+                .from(creditApplications)
+                .where(inArray(creditApplications.invoiceId, invoiceIds)),
+            ])
+          : [[], []];
+
+      return {
+        allInvoices: invRows,
+        allPayments: payRows,
+        division: divRow,
+        divSettings: settingsRow,
+        allocations: allocRows,
+        creditApps: creditAppRows,
+      };
+    },
+  );
 
   const allocationMap = new Map<string, number>();
   allocations.forEach((alloc) => {
@@ -118,8 +116,9 @@ export default async function StatementsPage({ searchParams }: PageProps) {
 
   const getInvoiceBalance = (inv: typeof invoices.$inferSelect) => {
     const paid = allocationMap.get(inv.id) || 0;
+    const writtenOff = parseFloat(inv.writeOffAmount || '0');
     const total = parseFloat(inv.total);
-    return Math.max(0, total - paid);
+    return Math.max(0, total - paid - writtenOff);
   };
 
   // Compute Ageing (based on all invoices, representing true account state)
@@ -310,7 +309,10 @@ export default async function StatementsPage({ searchParams }: PageProps) {
               <p className="text-xs text-muted-foreground print:text-black/60 leading-relaxed mt-2">
                 {division ? division.name : 'Playhouse Media Group (Pty) Ltd'}
                 <br />
-                {divSettings?.salesRepEmail || 'billing@playhousemedia.co.za'}
+                {divSettings?.salesRepEmail ||
+                  (division?.name?.toLowerCase().includes('tender')
+                    ? 'tenders@tenderedgesolutions.co.za'
+                    : 'billing@playhousemedia.co.za')}
                 <br />
                 {divSettings?.salesRepPhone && (
                   <span>
@@ -373,28 +375,39 @@ export default async function StatementsPage({ searchParams }: PageProps) {
               <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/70 print:text-black/50 mb-2 w-full text-left sm:text-right">
                 Payment Info (EFT)
               </p>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground print:text-black/70 w-full max-w-xs">
-                <span className="text-left sm:text-right">Bank:</span>
-                <span className="font-semibold text-white print:text-black text-right">
-                  {divSettings?.bankName || 'Capitec'}
-                </span>
-                <span className="text-left sm:text-right">Account Name:</span>
-                <span className="font-semibold text-white print:text-black text-right">
-                  {divSettings?.bankAccountName || 'PMG Solutions'}
-                </span>
-                <span className="text-left sm:text-right">Account Number:</span>
-                <span className="font-semibold text-white print:text-black text-right">
-                  {divSettings?.bankAccountNumber || '2520318607'}
-                </span>
-                <span className="text-left sm:text-right">Branch Code:</span>
-                <span className="font-semibold text-white print:text-black text-right">
-                  {divSettings?.bankBranchCode || '470010'}
-                </span>
-                <span className="text-left sm:text-right">Reference:</span>
-                <span className="font-semibold text-blue-400 print:text-black text-right">
-                  {client.name.substring(0, 8).toUpperCase()}
-                </span>
-              </div>
+              {divSettings?.bankName && divSettings?.bankAccountNumber ? (
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground print:text-black/70 w-full max-w-xs">
+                  <span className="text-left sm:text-right">Bank:</span>
+                  <span className="font-semibold text-white print:text-black text-right">
+                    {divSettings.bankName}
+                  </span>
+                  <span className="text-left sm:text-right">Account Name:</span>
+                  <span className="font-semibold text-white print:text-black text-right">
+                    {divSettings.bankAccountName || division?.name || '—'}
+                  </span>
+                  <span className="text-left sm:text-right">Account Number:</span>
+                  <span className="font-semibold text-white print:text-black text-right">
+                    {divSettings.bankAccountNumber}
+                  </span>
+                  {divSettings.bankBranchCode && (
+                    <>
+                      <span className="text-left sm:text-right">Branch Code:</span>
+                      <span className="font-semibold text-white print:text-black text-right">
+                        {divSettings.bankBranchCode}
+                      </span>
+                    </>
+                  )}
+                  <span className="text-left sm:text-right">Reference:</span>
+                  <span className="font-semibold text-blue-400 print:text-black text-right">
+                    {client.name.substring(0, 8).toUpperCase()}
+                  </span>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground print:text-black/70 sm:text-right">
+                  Please contact accounts for EFT banking details (Ref:{' '}
+                  {client.name.substring(0, 8).toUpperCase()}).
+                </p>
+              )}
             </div>
           </div>
 

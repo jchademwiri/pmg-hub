@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { getDb, quotations, billingLineItems, eq, and } from '@pmg/db';
 import { getNextDocumentNumber, addDays, getQuotationById, today } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 import { isPeriodClosed, getMinAllowedDate, getMinDateErrorMessage } from '@/lib/date-rules';
 import { getEndOfMonth } from '@/lib/format';
 import { CreateQuotationSchema, type CreateQuotationInput } from './schemas';
@@ -134,9 +135,12 @@ function buildQuoteLineItemRows(
 export async function createQuotation(
   data: CreateQuotationInput,
 ): Promise<{ error?: string; id?: string }> {
-  try {
-    const session = await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const parsed = CreateQuotationSchema.safeParse(data);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Validation error' };
@@ -245,9 +249,12 @@ export async function updateQuotation(
   id: string,
   data: CreateQuotationInput,
 ): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const parsed = CreateQuotationSchema.safeParse(data);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Validation error' };
@@ -308,32 +315,36 @@ export async function updateQuotation(
       discountValue,
     );
 
-    // Delete existing line items and reinsert
-    await db
-      .delete(billingLineItems)
-      .where(and(eq(billingLineItems.documentType, 'quote'), eq(billingLineItems.documentId, id)));
+    // Delete existing line items, update quotation, and reinsert atomically
+    await db.transaction(async (tx) => {
+      await tx
+        .delete(billingLineItems)
+        .where(
+          and(eq(billingLineItems.documentType, 'quote'), eq(billingLineItems.documentId, id)),
+        );
 
-    await db
-      .update(quotations)
-      .set({
-        clientId,
-        quoteDate,
-        expiryDate: expiryDate ?? null,
-        ...(includeReference ? { reference: reference ?? null } : {}),
-        subtotal: String(subtotal.toFixed(2)),
-        discountType: discountType ?? null,
-        discountValue: discountValue != null ? String(discountValue) : null,
-        discountAmount: String(discountAmount.toFixed(2)),
-        vatEnabled,
-        vatAmount: String(vatAmount.toFixed(2)),
-        total: String(total.toFixed(2)),
-        notes: notes ?? null,
-        terms: terms ?? null,
-        updatedAt: new Date(),
-      })
-      .where(eq(quotations.id, id));
+      await tx
+        .update(quotations)
+        .set({
+          clientId,
+          quoteDate,
+          expiryDate: expiryDate ?? null,
+          ...(includeReference ? { reference: reference ?? null } : {}),
+          subtotal: String(subtotal.toFixed(2)),
+          discountType: discountType ?? null,
+          discountValue: discountValue != null ? String(discountValue) : null,
+          discountAmount: String(discountAmount.toFixed(2)),
+          vatEnabled,
+          vatAmount: String(vatAmount.toFixed(2)),
+          total: String(total.toFixed(2)),
+          notes: notes ?? null,
+          terms: terms ?? null,
+          updatedAt: new Date(),
+        })
+        .where(eq(quotations.id, id));
 
-    await db.insert(billingLineItems).values(buildQuoteLineItemRows(id, lineItems));
+      await tx.insert(billingLineItems).values(buildQuoteLineItemRows(id, lineItems));
+    });
 
     revalidatePath('/billing/quotes');
     revalidatePath(`/billing/quotes/${id}`);
@@ -350,9 +361,12 @@ export async function updateQuotationStatus(
   id: string,
   status: 'sent' | 'accepted' | 'declined' | 'cancelled',
 ): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const db = getDb();
     const [quote] = await db
       .select({ id: quotations.id, status: quotations.status })
@@ -386,9 +400,12 @@ export async function updateQuotationStatus(
 // ── deleteQuotation ───────────────────────────────────────────────────────────
 
 export async function deleteQuotation(id: string): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const db = getDb();
     const [quote] = await db
       .select({ id: quotations.id, status: quotations.status })
@@ -418,9 +435,12 @@ export async function deleteQuotation(id: string): Promise<{ error?: string }> {
 // ── duplicateQuotation ────────────────────────────────────────────────────────
 
 export async function duplicateQuotation(id: string): Promise<{ error?: string; id?: string }> {
-  try {
-    const session = await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const source = await getQuotationById(id);
     if (!source) return { error: 'Quotation not found.' };
 
@@ -523,86 +543,16 @@ export async function fetchQuotesByYear(year: number, divisionId?: string, statu
 
 /**
  * ── convertQuotationToInvoice ───────────────────────────────────────────────
- * Converts an accepted or sent quote into a formal invoice (INV-XXXX).
- * Copies all header details & line items and marks quote as 'converted'.
+ * Delegates to the canonical invoice conversion handler in `./invoices`.
  */
 export async function convertQuotationToInvoice(
   id: string,
 ): Promise<{ error?: string; id?: string }> {
-  try {
-    const session = await getSessionOrRedirect();
-    const db = getDb();
-    const { invoices } = await import('@pmg/db');
-
-    const source = await getQuotationById(id);
-    if (!source) return { error: 'Quote not found.' };
-
-    const todayStr = new Date().toISOString().split('T')[0]!;
-    if (await isPeriodClosed(todayStr)) {
-      const minDate = await getMinAllowedDate();
-      return { error: getMinDateErrorMessage(minDate) };
-    }
-
-    const dueDate = addDays(todayStr, 30);
-
-    const year = new Date(todayStr).getFullYear();
-    const documentNumber = await getNextDocumentNumber(source.divisionId, 'invoice', year);
-
-    const newInvoiceId = await db.transaction(async (tx) => {
-      const [inv] = await tx
-        .insert(invoices)
-        .values({
-          documentNumber,
-          divisionId: source.divisionId,
-          clientId: source.clientId,
-          invoiceDate: todayStr,
-          dueDate,
-          reference: source.reference
-            ? `Quote ${source.documentNumber}: ${source.reference}`
-            : `From Quote ${source.documentNumber}`,
-          subtotal: source.subtotal,
-          discountType: source.discountType,
-          discountValue: source.discountValue,
-          discountAmount: source.discountAmount,
-          vatAmount: source.vatAmount,
-          total: source.total,
-          status: 'issued',
-          createdBy: session.user.id,
-        })
-        .returning({ id: invoices.id });
-
-      if (!inv) throw new Error('Failed to create invoice.');
-
-      if (source.lineItems.length > 0) {
-        const includeLineItemItemId = await hasBillingLineItemItemIdColumn();
-        await tx.insert(billingLineItems).values(
-          source.lineItems.map((li, i) => ({
-            documentType: 'invoice' as const,
-            documentId: inv.id,
-            sortOrder: i,
-            ...(includeLineItemItemId ? { itemId: li.itemId ?? null } : {}),
-            description: li.description,
-            quantity: li.quantity,
-            unitPrice: li.unitPrice,
-            vatRate: li.vatRate,
-            lineTotal: li.lineTotal,
-          })),
-        );
-      }
-
-      await tx
-        .update(quotations)
-        .set({ status: 'converted', updatedAt: new Date() })
-        .where(eq(quotations.id, id));
-
-      return inv.id;
-    });
-
-    revalidatePath('/billing/quotes');
-    revalidatePath('/billing/invoices');
-    return { id: newInvoiceId };
-  } catch (err) {
-    console.error('Failed to convert quote to invoice:', err);
-    return { error: 'Failed to convert quote to invoice.' };
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
   }
+
+  const { convertQuoteToInvoice } = await import('./invoices');
+  return convertQuoteToInvoice(id);
 }

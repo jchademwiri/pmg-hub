@@ -1,0 +1,29 @@
+---
+import Layout from "@/layouts/Layout.astro";
+---
+
+<Layout
+  title="Page Not Found | Apex Web Solutions"
+  description="The page you requested could not be found."
+  robots="noindex, nofollow"
+>
+  <main class="bg-background flex min-h-[70vh] items-center justify-center px-4 pt-24 pb-16">
+    <div class="max-w-md text-center">
+      <p class="text-primary mb-2 text-sm font-bold tracking-widest uppercase">
+        404 Error
+      </p>
+      <h1 class="mb-4 text-4xl font-extrabold tracking-tight">
+        Page Not Found
+      </h1>
+      <p class="text-muted-foreground mb-8">
+        The page you are looking for may have moved or no longer exists.
+      </p>
+      <a
+        href="/"
+        class="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex items-center rounded-xl px-6 py-3 text-sm font-semibold transition-colors"
+      >
+        Back to Home
+      </a>
+    </div>
+  </main>
+</Layout>

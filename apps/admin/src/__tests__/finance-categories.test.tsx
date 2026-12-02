@@ -36,6 +36,7 @@ vi.mock('next/cache', () => ({
 }));
 
 import { revalidatePath } from 'next/cache';
+import { getSessionOrRedirect } from '@/lib/auth';
 
 vi.mock('@/components/expense-categories/category-list', () => ({
   CategoryList: ({ initialCategories }: any) => (
@@ -58,6 +59,9 @@ import ExpenseCategoriesPage from '@/app/(admin)/finance/categories/page';
 describe('Finance Categories Module', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(getSessionOrRedirect).mockResolvedValue({
+      user: { id: 'admin-1', role: 'admin', isActive: true },
+    } as any);
 
     // Standard chainable mocks
     vi.mocked(db.insert).mockReturnValue({

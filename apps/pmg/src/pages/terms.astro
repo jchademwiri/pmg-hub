@@ -1,0 +1,65 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Header from '../components/Header.astro';
+import Footer from '../components/Footer.astro';
+
+export const prerender = true;
+---
+
+<Layout
+  title="Terms of Service | Playhouse Media Group"
+  description="Read the Terms of Service governing Playhouse Media Group (Pty) Ltd and its operating divisions."
+>
+  <div class="min-h-screen bg-[#0d1b2a] text-[#f4f4f2]">
+    <Header />
+    <main class="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 pt-28 pb-20">
+      <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight mb-3">Terms of Service</h1>
+      <p class="text-sm text-slate-400 mb-10">Effective date: 1 December 2026</p>
+
+      <div class="space-y-6 text-slate-300 leading-relaxed text-sm sm:text-base">
+        <h2 class="text-xl font-bold text-white pt-2">1. Acceptance of Terms</h2>
+        <p>
+          By accessing playhousemedia.co.za, you agree to these Terms of Service and all applicable
+          laws of the Republic of South Africa.
+        </p>
+
+        <h2 class="text-xl font-bold text-white pt-2">2. Scope of Services</h2>
+        <p>
+          Playhouse Media Group (Pty) Ltd operates specialised divisions including Tender Edge
+          Solutions and Apex Web Solutions. Specific deliverables, pricing, and service levels are
+          set out in your accepted quotation or service agreement.
+        </p>
+
+        <h2 class="text-xl font-bold text-white pt-2">3. Intellectual Property</h2>
+        <p>
+          All website content, branding, trademarks, and proprietary software published on this site
+          remain the intellectual property of Playhouse Media Group (Pty) Ltd unless expressly
+          licensed or transferred in writing.
+        </p>
+
+        <h2 class="text-xl font-bold text-white pt-2">4. Limitation of Liability</h2>
+        <p>
+          To the fullest extent permitted by South African law, Playhouse Media Group (Pty) Ltd is
+          not liable for indirect or consequential damages resulting from use of this website or
+          temporary unavailability of third-party infrastructure.
+        </p>
+
+        <h2 class="text-xl font-bold text-white pt-2">5. Privacy &amp; Governing Law</h2>
+        <p>
+          Personal information is handled in accordance with our{' '}
+          <a href="/privacy" class="text-orange-400 hover:underline">Privacy Policy</a> and POPIA.
+          These Terms are governed by the laws of the Republic of South Africa.
+        </p>
+
+        <h2 class="text-xl font-bold text-white pt-2">6. Contact</h2>
+        <p>
+          Questions regarding these Terms may be directed to{' '}
+          <a href="mailto:info@playhousemedia.co.za" class="text-orange-400 hover:underline">
+            info@playhousemedia.co.za
+          </a>.
+        </p>
+      </div>
+    </main>
+    <Footer />
+  </div>
+</Layout>

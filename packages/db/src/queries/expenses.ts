@@ -7,7 +7,7 @@ import {
   expenseCategories,
   chartAccounts,
 } from '../schema/index';
-import { ExpenseCategory } from '../schema/expense-categories';
+import type { ExpenseCategory } from '../schema/expense-categories';
 import { sql, eq, desc, asc, and } from 'drizzle-orm';
 
 export type ExpenseRow = {

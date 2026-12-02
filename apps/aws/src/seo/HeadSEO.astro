@@ -15,11 +15,18 @@ const {
   canonicalUrl = new URL(Astro.url.pathname, Astro.site),
 } = Astro.props;
 
+const normalizedCanonical = new URL(canonicalUrl.href);
+if (
+  normalizedCanonical.pathname.length > 1 &&
+  normalizedCanonical.pathname.endsWith("/")
+) {
+  normalizedCanonical.pathname = normalizedCanonical.pathname.slice(0, -1);
+}
 const absoluteImage = new URL(image, Astro.site);
 ---
 
 <!-- Canonical URL -->
-<link rel="canonical" href={canonicalUrl.href} />
+<link rel="canonical" href={normalizedCanonical.href} />
 
 <!-- Primary Meta Tags -->
 <title>{title}</title>
@@ -27,7 +34,7 @@ const absoluteImage = new URL(image, Astro.site);
 
 <!-- Open Graph / Facebook -->
 <meta property="og:type" content="website" />
-<meta property="og:url" content={canonicalUrl.href} />
+<meta property="og:url" content={normalizedCanonical.href} />
 <meta property="og:title" content={title} />
 <meta property="og:description" content={description} />
 <meta property="og:image" content={absoluteImage.href} />
@@ -39,7 +46,7 @@ const absoluteImage = new URL(image, Astro.site);
 
 <!-- Twitter -->
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:url" content={canonicalUrl.href} />
+<meta name="twitter:url" content={normalizedCanonical.href} />
 <meta name="twitter:title" content={title} />
 <meta name="twitter:description" content={description} />
 <meta name="twitter:image" content={absoluteImage.href} />

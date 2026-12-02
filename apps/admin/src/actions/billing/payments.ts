@@ -17,8 +17,18 @@ import {
   asc,
   divisions,
   divisionBillingSettings,
+  inArray,
+  notInArray,
 } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
+
+class PaymentValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PaymentValidationError';
+  }
+}
 import { isPeriodClosed, getMinAllowedDate, getMinDateErrorMessage } from '@/lib/date-rules';
 import { getSASTToday, fmtDateLong } from '@/lib/format';
 import { deleteIncome } from '@/actions/analytics/income';
@@ -53,8 +63,9 @@ export interface PaymentInput {
  * Sorted chronologically (oldest first).
  */
 export async function getClientOutstandingInvoices(clientId: string) {
+  await getSessionOrRedirect();
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
 
     // Query invoices with status in ('issued', 'partially_paid', 'overdue')
@@ -117,8 +128,9 @@ export async function getClientOutstandingInvoices(clientId: string) {
  * sum(income.amount) - sum(payment_allocations.amount) for all historical transactions.
  */
 export async function getClientCreditBalance(clientId: string): Promise<number> {
+  await getSessionOrRedirect();
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
 
     // Sum all income rows
@@ -152,8 +164,12 @@ export async function getClientCreditBalance(clientId: string): Promise<number> 
 export async function recordClientPayment(
   data: PaymentInput,
 ): Promise<{ error?: string; success?: boolean }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const rawAllocations = data.allocations || [];
     const validation = RecordPaymentSchema.safeParse({
       clientId: data.clientId,
@@ -215,7 +231,7 @@ export async function recordClientPayment(
         ? await db
             .select({ id: invoices.id, documentNumber: invoices.documentNumber })
             .from(invoices)
-            .where(sql`${invoices.id} IN ${allocatedInvoiceIds}`)
+            .where(inArray(invoices.id, allocatedInvoiceIds))
         : [];
     const invDocMap = new Map(invDocs.map((d) => [d.id, d.documentNumber]));
 
@@ -341,11 +357,14 @@ export async function recordClientPayment(
           const writeOffAmount = parseFloat(invoiceRow.writeOffAmount || '0');
 
           if (writeOffAmount > 0) {
-            recoveriesToPost.push({
-              invoiceId: alloc.invoiceId,
-              amount: alloc.amount,
-              documentNumber: invoiceRow.documentNumber,
-            });
+            const recoveryAmount = Math.min(alloc.amount, writeOffAmount);
+            if (recoveryAmount > 0) {
+              recoveriesToPost.push({
+                invoiceId: alloc.invoiceId,
+                amount: recoveryAmount,
+                documentNumber: invoiceRow.documentNumber,
+              });
+            }
           }
 
           if (totalAllocated >= invoiceTotal - 0.005) {
@@ -462,69 +481,65 @@ export async function recordClientPayment(
           .from(divisions)
           .where(eq(divisions.id, finalDivisionId));
 
-        // Set up environment config for email dispatcher (matching email-delivery.ts)
-        const isTes = divRow?.name?.toLowerCase().includes('tender') || false;
-        const isAws = divRow?.name?.toLowerCase().includes('apex') || false;
-        const apiKey =
-          (isTes
-            ? process.env.TES_RESEND_API_KEY
-            : isAws
-              ? process.env.AWS_RESEND_API_KEY
-              : undefined) || process.env.PMG_RESEND_API_KEY!;
-
         const {
           createEmailClient,
           PaymentThankYouEmail,
           DEFAULT_REPLY_TO,
           resolveDivisionSenderName,
           resolveDefaultFromEmail,
+          resolveResendApiKey,
         } = await import('@pmg/emails');
 
-        const defaultFrom = resolveDefaultFromEmail(divRow?.name);
-        const fromName = resolveDivisionSenderName(divRow?.name);
+        const apiKey = resolveResendApiKey(divRow?.name);
+        if (apiKey) {
+          const defaultFrom = resolveDefaultFromEmail(divRow?.name);
+          const fromName = resolveDivisionSenderName(divRow?.name);
 
-        // Resolve info subdomain sender (helper matching email-delivery.ts)
-        let fromEmail = defaultFrom;
-        if (billingConfig?.divisionWebsite) {
-          const domain = billingConfig.divisionWebsite
-            .trim()
-            .replace(/^(https?:\/\/)?(www\.)?/, '')
-            .split('/')[0]
-            .toLowerCase();
-          if (domain) {
-            fromEmail = domain.startsWith('info.') ? `noreply@${domain}` : `noreply@info.${domain}`;
+          // Resolve info subdomain sender (helper matching email-delivery.ts)
+          let fromEmail = defaultFrom;
+          if (billingConfig?.divisionWebsite) {
+            const domain = billingConfig.divisionWebsite
+              .trim()
+              .replace(/^(https?:\/\/)?(www\.)?/, '')
+              .split('/')[0]
+              .toLowerCase();
+            if (domain) {
+              fromEmail = domain.startsWith('info.')
+                ? `noreply@${domain}`
+                : `noreply@info.${domain}`;
+            }
           }
+
+          const emailClient = createEmailClient({
+            apiKey,
+            from: `${fromName} <${fromEmail}>`,
+            adminEmail: fromEmail,
+          });
+
+          const portalBaseUrl = getPortalBaseUrl();
+          const portalUrl = `${portalBaseUrl}/statements`;
+
+          const emailProps = {
+            clientName: client.businessName || client.name,
+            amountPaid: `R ${Number(data.amount).toLocaleString('en-ZA', { minimumFractionDigits: 2 })}`,
+            paymentDate: fmtDateLong(data.date),
+            paymentDescription: data.description || undefined,
+            allocations: allocatedInvoicesInfo,
+            companyName: divRow?.name || 'Playhouse Media Group',
+            primaryColor: '#1d4ed8',
+            websiteUrl: billingConfig?.divisionWebsite || undefined,
+            logoUrl: billingConfig?.logoUrl || undefined,
+            portalUrl,
+          };
+
+          const React = await import('react');
+          await emailClient({
+            to: client.email!,
+            subject: `Payment Receipt Confirmation: Thank you for your payment`,
+            react: React.createElement(PaymentThankYouEmail, emailProps),
+            replyTo: DEFAULT_REPLY_TO,
+          });
         }
-
-        const emailClient = createEmailClient({
-          apiKey,
-          from: `${fromName} <${fromEmail}>`,
-          adminEmail: fromEmail,
-        });
-
-        const portalBaseUrl = getPortalBaseUrl();
-        const portalUrl = `${portalBaseUrl}/statements`;
-
-        const emailProps = {
-          clientName: client.businessName || client.name,
-          amountPaid: `R ${Number(data.amount).toLocaleString('en-ZA', { minimumFractionDigits: 2 })}`,
-          paymentDate: fmtDateLong(data.date),
-          paymentDescription: data.description || undefined,
-          allocations: allocatedInvoicesInfo,
-          companyName: divRow?.name || 'Playhouse Media Group',
-          primaryColor: '#1d4ed8',
-          websiteUrl: billingConfig?.divisionWebsite || undefined,
-          logoUrl: billingConfig?.logoUrl || undefined,
-          portalUrl,
-        };
-
-        const React = await import('react');
-        await emailClient({
-          to: client.email!,
-          subject: `Payment Receipt Confirmation: Thank you for your payment`,
-          react: React.createElement(PaymentThankYouEmail, emailProps),
-          replyTo: DEFAULT_REPLY_TO,
-        });
       } catch (mailErr) {
         console.error('Failed to send Payment Thank You email:', mailErr);
       }
@@ -547,142 +562,136 @@ export async function adjustClientPayment(
   incomeId: string,
   newAmount: number,
 ): Promise<{ error?: string; success?: boolean }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const validation = AdjustPaymentSchema.safeParse({ incomeId, newAmount });
     if (!validation.success) {
       return { error: validation.error.issues[0]?.message ?? 'Invalid adjustment parameters' };
     }
     const db = getDb();
 
-    // 1. Fetch original income record
-    const [payment] = await db.select().from(income).where(eq(income.id, incomeId));
+    const result = await db.transaction(async (tx) => {
+      // 1. Lock original income record
+      const [payment] = await tx.select().from(income).where(eq(income.id, incomeId)).for('update');
 
-    if (!payment) return { error: 'Payment not found.' };
-    const oldAmount = parseFloat(payment.amount);
-    if (oldAmount === newAmount) return { success: true };
+      if (!payment) throw new PaymentValidationError('Payment not found.');
+      const oldAmount = parseFloat(payment.amount);
+      if (oldAmount === newAmount) return { noop: true };
 
-    // 2. Check period lock against payment date
-    if (await isPeriodClosed(payment.date)) {
-      const minDate = await getMinAllowedDate();
-      return { error: getMinDateErrorMessage(minDate) };
-    }
-
-    // 3. Execute database operations sequentially
-    if (newAmount < oldAmount) {
-      // ── DOWNWARD ADJUSTMENT (LIFO) ──
-      let reductionNeeded = oldAmount - newAmount;
-
-      // Fetch existing allocations sorted newest first (LIFO) based on invoice date
-      const allocations = await db
-        .select({
-          id: paymentAllocations.id,
-          invoiceId: paymentAllocations.invoiceId,
-          amount: paymentAllocations.amount,
-        })
-        .from(paymentAllocations)
-        .innerJoin(invoices, eq(invoices.id, paymentAllocations.invoiceId))
-        .where(eq(paymentAllocations.incomeId, incomeId))
-        .orderBy(desc(invoices.invoiceDate));
-
-      for (const alloc of allocations) {
-        if (reductionNeeded <= 0) break;
-
-        const allocAmount = parseFloat(alloc.amount);
-
-        if (allocAmount <= reductionNeeded) {
-          // Delete this allocation fully
-          await db.delete(paymentAllocations).where(eq(paymentAllocations.id, alloc.id));
-
-          reductionNeeded -= allocAmount;
-
-          // Recalculate invoice status using combined allocation totals
-          await recalculateInvoiceStatus(alloc.invoiceId);
-        } else {
-          // Deduct partially
-          const newAllocAmount = allocAmount - reductionNeeded;
-          reductionNeeded = 0;
-
-          await db
-            .update(paymentAllocations)
-            .set({ amount: String(newAllocAmount) })
-            .where(eq(paymentAllocations.id, alloc.id));
-
-          await db
-            .update(invoices)
-            .set({
-              status: 'partially_paid',
-              paidAt: null,
-              incomeId: null,
-              updatedAt: new Date(),
-            })
-            .where(eq(invoices.id, alloc.invoiceId));
-        }
+      // 2. Check period lock against payment date
+      if (await isPeriodClosed(payment.date)) {
+        const minDate = await getMinAllowedDate();
+        throw new PaymentValidationError(getMinDateErrorMessage(minDate));
       }
-    } else {
-      // ── UPWARD ADJUSTMENT (FIFO) ──
-      let increaseAvailable = newAmount - oldAmount;
 
-      // Fetch client's outstanding invoices (FIFO: oldest first)
-      const unpaidInvoices = await getClientOutstandingInvoices(payment.clientId);
+      // 3. Execute allocation adjustments atomically inside transaction
+      if (newAmount < oldAmount) {
+        // ── DOWNWARD ADJUSTMENT (LIFO) ──
+        let reductionNeeded = oldAmount - newAmount;
 
-      for (const inv of unpaidInvoices) {
-        if (increaseAvailable <= 0) break;
-
-        const outstanding = inv.outstanding;
-        if (outstanding <= 0) continue;
-
-        // Check if an allocation already exists for this payment and invoice
-        const [existingAlloc] = await db
-          .select()
+        const allocations = await tx
+          .select({
+            id: paymentAllocations.id,
+            invoiceId: paymentAllocations.invoiceId,
+            amount: paymentAllocations.amount,
+          })
           .from(paymentAllocations)
-          .where(
-            and(
-              eq(paymentAllocations.incomeId, incomeId),
-              eq(paymentAllocations.invoiceId, inv.id),
-            ),
-          )
-          .limit(1);
+          .innerJoin(invoices, eq(invoices.id, paymentAllocations.invoiceId))
+          .where(eq(paymentAllocations.incomeId, incomeId))
+          .orderBy(desc(invoices.invoiceDate));
 
-        const extraAllocAmount = Math.min(outstanding, increaseAvailable);
-        increaseAvailable -= extraAllocAmount;
+        for (const alloc of allocations) {
+          if (reductionNeeded <= 0) break;
 
-        if (existingAlloc) {
-          const currentAllocVal = parseFloat(existingAlloc.amount);
-          await db
-            .update(paymentAllocations)
-            .set({ amount: String(currentAllocVal + extraAllocAmount) })
-            .where(eq(paymentAllocations.id, existingAlloc.id));
-        } else {
-          await db.insert(paymentAllocations).values({
-            incomeId,
-            invoiceId: inv.id,
-            amount: String(extraAllocAmount),
-          });
+          const allocAmount = parseFloat(alloc.amount);
+
+          if (allocAmount <= reductionNeeded) {
+            await tx.delete(paymentAllocations).where(eq(paymentAllocations.id, alloc.id));
+            reductionNeeded -= allocAmount;
+            await recalculateInvoiceStatus(alloc.invoiceId, undefined, tx);
+          } else {
+            const newAllocAmount = allocAmount - reductionNeeded;
+            reductionNeeded = 0;
+
+            await tx
+              .update(paymentAllocations)
+              .set({ amount: String(newAllocAmount) })
+              .where(eq(paymentAllocations.id, alloc.id));
+
+            await recalculateInvoiceStatus(alloc.invoiceId, undefined, tx);
+          }
         }
+      } else {
+        // ── UPWARD ADJUSTMENT (FIFO) ──
+        let increaseAvailable = newAmount - oldAmount;
 
-        // Check and update invoice status using combined allocation totals
-        await recalculateInvoiceStatus(inv.id, incomeId);
+        const unpaidInvoices = await getClientOutstandingInvoicesInternal(payment.clientId, tx);
+
+        for (const inv of unpaidInvoices) {
+          if (increaseAvailable <= 0) break;
+
+          const outstanding = inv.outstanding;
+          if (outstanding <= 0) continue;
+
+          const [existingAlloc] = await tx
+            .select()
+            .from(paymentAllocations)
+            .where(
+              and(
+                eq(paymentAllocations.incomeId, incomeId),
+                eq(paymentAllocations.invoiceId, inv.id),
+              ),
+            )
+            .limit(1);
+
+          const extraAllocAmount = Math.min(outstanding, increaseAvailable);
+          increaseAvailable -= extraAllocAmount;
+
+          if (existingAlloc) {
+            const currentAllocVal = parseFloat(existingAlloc.amount);
+            await tx
+              .update(paymentAllocations)
+              .set({ amount: String(currentAllocVal + extraAllocAmount) })
+              .where(eq(paymentAllocations.id, existingAlloc.id));
+          } else {
+            await tx.insert(paymentAllocations).values({
+              incomeId,
+              invoiceId: inv.id,
+              amount: String(extraAllocAmount),
+            });
+          }
+
+          await recalculateInvoiceStatus(inv.id, incomeId, tx);
+        }
       }
-    }
 
-    // Update the parent income cash amount
-    await db
-      .update(income)
-      .set({ amount: String(newAmount) })
-      .where(eq(income.id, incomeId));
+      // Update the parent income cash amount
+      await tx
+        .update(income)
+        .set({ amount: String(newAmount) })
+        .where(eq(income.id, incomeId));
 
-    // 4. Update journal entries to reflect new amount
-    const journalResult = await updatePaymentJournalEntries({
-      incomeId,
-      newAmount,
-      date: payment.date,
-      description: payment.description || 'Payment adjusted',
-      divisionId: payment.divisionId,
+      // 4. Update journal entries to reflect new amount atomically
+      const journalResult = await updatePaymentJournalEntries({
+        incomeId,
+        newAmount,
+        date: payment.date,
+        description: payment.description || 'Payment adjusted',
+        divisionId: payment.divisionId,
+        tx,
+      });
+      if (journalResult.error) {
+        throw new Error(`Payment journal update failed: ${journalResult.error}`);
+      }
+
+      return { noop: false };
     });
-    if (journalResult.error) {
-      console.warn('Payment journal update warning:', journalResult.error);
-    }
+
+    if (result.noop) return { success: true };
 
     // 5. Revalidate cache
     revalidatePath('/billing/invoices');
@@ -695,6 +704,9 @@ export async function adjustClientPayment(
 
     return { success: true };
   } catch (err) {
+    if (err instanceof PaymentValidationError) {
+      return { error: err.message };
+    }
     console.error('Failed to adjust client payment:', err);
     return { error: 'Failed to adjust payment.' };
   }
@@ -703,8 +715,8 @@ export async function adjustClientPayment(
 /**
  * Helper to fetch client's outstanding invoices (internally bypasses auth redirect overhead)
  */
-async function getClientOutstandingInvoicesInternal(clientId: string) {
-  const db = getDb();
+async function getClientOutstandingInvoicesInternal(clientId: string, tx?: any) {
+  const db = tx || getDb();
   const rows = await db
     .select({
       id: invoices.id,
@@ -728,7 +740,7 @@ async function getClientOutstandingInvoicesInternal(clientId: string) {
     .groupBy(invoices.id, invoices.documentNumber, invoices.invoiceDate, invoices.total)
     .orderBy(asc(invoices.invoiceDate));
 
-  return rows.map((r) => {
+  return rows.map((r: any) => {
     const total = parseFloat(r.total);
     const allocated = parseFloat(r.allocatedAmount);
     return {
@@ -742,8 +754,8 @@ async function getClientOutstandingInvoicesInternal(clientId: string) {
 /**
  * Helper to recalculate invoice status, paidAt date and link based on its remaining allocations
  */
-async function recalculateInvoiceStatus(invoiceId: string, currentIncomeId?: string) {
-  const db = getDb();
+async function recalculateInvoiceStatus(invoiceId: string, currentIncomeId?: string, tx?: any) {
+  const db = tx || getDb();
 
   // Sum allocations and credit applications for this invoice
   const [[sumAgg], [creditAgg], [invoiceRow]] = await Promise.all([
@@ -828,192 +840,242 @@ export async function updateClientPayment(
     allocations?: PaymentAllocationInput[];
   },
 ): Promise<{ error?: string; success?: boolean }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
+    if (!Number.isFinite(data.amount) || data.amount <= 0) {
+      return { error: 'Payment amount must be greater than zero.' };
+    }
+
     const db = getDb();
-
-    // 1. Fetch existing payment/income record
-    const [existing] = await db.select().from(income).where(eq(income.id, id));
-    if (!existing) return { error: 'Payment record not found.' };
-
-    // 2. Validate dates and period lock
     const today = getSASTToday();
     if (data.date > today) return { error: 'Payment date cannot be in the future.' };
 
-    if (await isPeriodClosed(existing.date)) {
-      return { error: 'Cannot update payments in a closed financial period.' };
-    }
-    if (await isPeriodClosed(data.date)) {
-      const minDate = await getMinAllowedDate();
-      return { error: getMinDateErrorMessage(minDate) };
-    }
+    await db.transaction(async (tx) => {
+      // 1. Lock existing payment/income record
+      const [existing] = await tx.select().from(income).where(eq(income.id, id)).for('update');
+      if (!existing) throw new PaymentValidationError('Payment record not found.');
 
-    const oldClientId = existing.clientId;
-    const oldAmount = parseFloat(existing.amount);
-    const newAmount = data.amount;
-
-    // 3. Handle allocations update based on client/amount changes
-    if (data.allocations) {
-      // Strip allocations for the old client's/current invoices
-      const oldAllocations = await db
-        .select({ invoiceId: paymentAllocations.invoiceId })
-        .from(paymentAllocations)
-        .where(eq(paymentAllocations.incomeId, id));
-
-      await db.delete(paymentAllocations).where(eq(paymentAllocations.incomeId, id));
-
-      for (const alloc of oldAllocations) {
-        await recalculateInvoiceStatus(alloc.invoiceId);
+      // 2. Validate period locks
+      if (await isPeriodClosed(existing.date)) {
+        throw new PaymentValidationError('Cannot update payments in a closed financial period.');
+      }
+      if (await isPeriodClosed(data.date)) {
+        const minDate = await getMinAllowedDate();
+        throw new PaymentValidationError(getMinDateErrorMessage(minDate));
       }
 
-      // Insert new allocations
-      for (const alloc of data.allocations) {
-        if (alloc.amount <= 0) continue;
+      const oldClientId = existing.clientId;
+      const oldAmount = parseFloat(existing.amount);
+      const newAmount = data.amount;
 
-        await db.insert(paymentAllocations).values({
-          incomeId: id,
-          invoiceId: alloc.invoiceId,
-          amount: String(alloc.amount),
-        });
+      // 3. Handle allocations update atomically inside transaction
+      if (data.allocations) {
+        const cleanAllocs = data.allocations
+          .map((a) => ({ invoiceId: a.invoiceId, amount: Number(a.amount) || 0 }))
+          .filter((a) => a.amount > 0);
 
-        await recalculateInvoiceStatus(alloc.invoiceId, id);
-      }
-    } else if (oldClientId !== data.clientId) {
-      // Client changed or was removed
-      if (oldClientId) {
-        // Strip allocations for the old client's invoices
-        const oldAllocations = await db
+        const totalAllocated = cleanAllocs.reduce((sum, a) => sum + a.amount, 0);
+        if (totalAllocated > newAmount + 0.01) {
+          throw new PaymentValidationError('Total allocations exceed the updated payment amount.');
+        }
+
+        const oldAllocations = await tx
           .select({ invoiceId: paymentAllocations.invoiceId })
           .from(paymentAllocations)
           .where(eq(paymentAllocations.incomeId, id));
 
-        await db.delete(paymentAllocations).where(eq(paymentAllocations.incomeId, id));
+        await tx.delete(paymentAllocations).where(eq(paymentAllocations.incomeId, id));
 
         for (const alloc of oldAllocations) {
-          await recalculateInvoiceStatus(alloc.invoiceId);
+          await recalculateInvoiceStatus(alloc.invoiceId, undefined, tx);
         }
-      }
 
-      if (data.clientId) {
-        // Apply FIFO allocation to the new client's outstanding invoices
-        let remainingToAllocate = newAmount;
-        const unpaidInvoices = await getClientOutstandingInvoicesInternal(data.clientId);
+        for (const alloc of cleanAllocs) {
+          const [invoiceRow] = await tx
+            .select({
+              id: invoices.id,
+              total: invoices.total,
+              clientId: invoices.clientId,
+              divisionId: invoices.divisionId,
+              documentNumber: invoices.documentNumber,
+            })
+            .from(invoices)
+            .where(eq(invoices.id, alloc.invoiceId))
+            .for('update');
 
-        for (const inv of unpaidInvoices) {
-          if (remainingToAllocate <= 0) break;
-          const allocAmount = Math.min(inv.outstanding, remainingToAllocate);
-          remainingToAllocate -= allocAmount;
+          if (!invoiceRow) {
+            throw new PaymentValidationError('Invoice not found for allocation.');
+          }
+          if (invoiceRow.clientId !== data.clientId || invoiceRow.divisionId !== data.divisionId) {
+            throw new PaymentValidationError(
+              `Invoice ${invoiceRow.documentNumber} does not match the payment client or division.`,
+            );
+          }
 
-          await db.insert(paymentAllocations).values({
+          const [[sumAggBefore], [creditAggBefore]] = await Promise.all([
+            tx
+              .select({ sum: sql<string>`coalesce(sum(${paymentAllocations.amount}), 0)` })
+              .from(paymentAllocations)
+              .where(eq(paymentAllocations.invoiceId, alloc.invoiceId)),
+            tx
+              .select({ sum: sql<string>`coalesce(sum(${creditApplications.amount}), 0)` })
+              .from(creditApplications)
+              .where(eq(creditApplications.invoiceId, alloc.invoiceId)),
+          ]);
+
+          const allocatedBefore =
+            parseFloat(sumAggBefore?.sum ?? '0') + parseFloat(creditAggBefore?.sum ?? '0');
+          const outstandingBefore = Math.max(0, parseFloat(invoiceRow.total) - allocatedBefore);
+          if (alloc.amount > outstandingBefore + 0.01) {
+            throw new PaymentValidationError(
+              `Allocation for ${invoiceRow.documentNumber} exceeds remaining invoice balance.`,
+            );
+          }
+
+          await tx.insert(paymentAllocations).values({
             incomeId: id,
-            invoiceId: inv.id,
-            amount: String(allocAmount),
+            invoiceId: alloc.invoiceId,
+            amount: String(alloc.amount),
           });
 
-          await recalculateInvoiceStatus(inv.id, id);
+          await recalculateInvoiceStatus(alloc.invoiceId, id, tx);
         }
-      }
-    } else if (data.clientId && newAmount !== oldAmount) {
-      // Client stayed the same, but amount changed
-      if (newAmount < oldAmount) {
-        // Downward adjustment (LIFO)
-        let reductionNeeded = oldAmount - newAmount;
+      } else if (oldClientId !== data.clientId) {
+        if (oldClientId) {
+          const oldAllocations = await tx
+            .select({ invoiceId: paymentAllocations.invoiceId })
+            .from(paymentAllocations)
+            .where(eq(paymentAllocations.incomeId, id));
 
-        const allocations = await db
-          .select({
-            id: paymentAllocations.id,
-            invoiceId: paymentAllocations.invoiceId,
-            amount: paymentAllocations.amount,
-          })
-          .from(paymentAllocations)
-          .innerJoin(invoices, eq(invoices.id, paymentAllocations.invoiceId))
-          .where(eq(paymentAllocations.incomeId, id))
-          .orderBy(desc(invoices.invoiceDate));
+          await tx.delete(paymentAllocations).where(eq(paymentAllocations.incomeId, id));
 
-        for (const alloc of allocations) {
-          if (reductionNeeded <= 0) break;
-          const allocAmount = parseFloat(alloc.amount);
-
-          if (allocAmount <= reductionNeeded) {
-            await db.delete(paymentAllocations).where(eq(paymentAllocations.id, alloc.id));
-            reductionNeeded -= allocAmount;
-            await recalculateInvoiceStatus(alloc.invoiceId);
-          } else {
-            const newAllocAmount = allocAmount - reductionNeeded;
-            reductionNeeded = 0;
-            await db
-              .update(paymentAllocations)
-              .set({ amount: String(newAllocAmount) })
-              .where(eq(paymentAllocations.id, alloc.id));
-            await recalculateInvoiceStatus(alloc.invoiceId);
+          for (const alloc of oldAllocations) {
+            await recalculateInvoiceStatus(alloc.invoiceId, undefined, tx);
           }
         }
-      } else {
-        // Upward adjustment (FIFO)
-        let increaseAvailable = newAmount - oldAmount;
-        const unpaidInvoices = await getClientOutstandingInvoicesInternal(data.clientId);
 
-        for (const inv of unpaidInvoices) {
-          if (increaseAvailable <= 0) break;
-          const outstanding = inv.outstanding;
-          if (outstanding <= 0) continue;
+        if (data.clientId) {
+          let remainingToAllocate = newAmount;
+          const unpaidInvoices = await getClientOutstandingInvoicesInternal(data.clientId, tx);
 
-          const [existingAlloc] = await db
-            .select()
-            .from(paymentAllocations)
-            .where(
-              and(eq(paymentAllocations.incomeId, id), eq(paymentAllocations.invoiceId, inv.id)),
-            )
-            .limit(1);
+          for (const inv of unpaidInvoices) {
+            if (remainingToAllocate <= 0) break;
+            const allocAmount = Math.min(inv.outstanding, remainingToAllocate);
+            remainingToAllocate -= allocAmount;
 
-          const extraAllocAmount = Math.min(outstanding, increaseAvailable);
-          increaseAvailable -= extraAllocAmount;
-
-          if (existingAlloc) {
-            const currentAllocVal = parseFloat(existingAlloc.amount);
-            await db
-              .update(paymentAllocations)
-              .set({ amount: String(currentAllocVal + extraAllocAmount) })
-              .where(eq(paymentAllocations.id, existingAlloc.id));
-          } else {
-            await db.insert(paymentAllocations).values({
+            await tx.insert(paymentAllocations).values({
               incomeId: id,
               invoiceId: inv.id,
-              amount: String(extraAllocAmount),
+              amount: String(allocAmount),
             });
-          }
 
-          await recalculateInvoiceStatus(inv.id, id);
+            await recalculateInvoiceStatus(inv.id, id, tx);
+          }
+        }
+      } else if (data.clientId && newAmount !== oldAmount) {
+        if (newAmount < oldAmount) {
+          let reductionNeeded = oldAmount - newAmount;
+
+          const allocations = await tx
+            .select({
+              id: paymentAllocations.id,
+              invoiceId: paymentAllocations.invoiceId,
+              amount: paymentAllocations.amount,
+            })
+            .from(paymentAllocations)
+            .innerJoin(invoices, eq(invoices.id, paymentAllocations.invoiceId))
+            .where(eq(paymentAllocations.incomeId, id))
+            .orderBy(desc(invoices.invoiceDate));
+
+          for (const alloc of allocations) {
+            if (reductionNeeded <= 0) break;
+            const allocAmount = parseFloat(alloc.amount);
+
+            if (allocAmount <= reductionNeeded) {
+              await tx.delete(paymentAllocations).where(eq(paymentAllocations.id, alloc.id));
+              reductionNeeded -= allocAmount;
+              await recalculateInvoiceStatus(alloc.invoiceId, undefined, tx);
+            } else {
+              const newAllocAmount = allocAmount - reductionNeeded;
+              reductionNeeded = 0;
+              await tx
+                .update(paymentAllocations)
+                .set({ amount: String(newAllocAmount) })
+                .where(eq(paymentAllocations.id, alloc.id));
+              await recalculateInvoiceStatus(alloc.invoiceId, undefined, tx);
+            }
+          }
+        } else {
+          let increaseAvailable = newAmount - oldAmount;
+          const unpaidInvoices = await getClientOutstandingInvoicesInternal(data.clientId, tx);
+
+          for (const inv of unpaidInvoices) {
+            if (increaseAvailable <= 0) break;
+            const outstanding = inv.outstanding;
+            if (outstanding <= 0) continue;
+
+            const [existingAlloc] = await tx
+              .select()
+              .from(paymentAllocations)
+              .where(
+                and(eq(paymentAllocations.incomeId, id), eq(paymentAllocations.invoiceId, inv.id)),
+              )
+              .limit(1);
+
+            const extraAllocAmount = Math.min(outstanding, increaseAvailable);
+            increaseAvailable -= extraAllocAmount;
+
+            if (existingAlloc) {
+              const currentAllocVal = parseFloat(existingAlloc.amount);
+              await tx
+                .update(paymentAllocations)
+                .set({ amount: String(currentAllocVal + extraAllocAmount) })
+                .where(eq(paymentAllocations.id, existingAlloc.id));
+            } else {
+              await tx.insert(paymentAllocations).values({
+                incomeId: id,
+                invoiceId: inv.id,
+                amount: String(extraAllocAmount),
+              });
+            }
+
+            await recalculateInvoiceStatus(inv.id, id, tx);
+          }
         }
       }
-    }
 
-    // 4. Update core payment/income row
-    const finalDescription = data.description.trim() || 'Payment received';
+      // 4. Update core payment/income row
+      const finalDescription = data.description.trim() || 'Payment received';
 
-    await db
-      .update(income)
-      .set({
+      await tx
+        .update(income)
+        .set({
+          date: data.date,
+          divisionId: data.divisionId,
+          clientId: data.clientId,
+          description: finalDescription,
+          amount: String(newAmount),
+          updatedAt: new Date(),
+        })
+        .where(eq(income.id, id));
+
+      // 5. Update journal entries atomically
+      const journalResult = await updatePaymentJournalEntries({
+        incomeId: id,
+        newAmount,
         date: data.date,
-        divisionId: data.divisionId,
-        clientId: data.clientId,
         description: finalDescription,
-        amount: String(newAmount),
-        updatedAt: new Date(),
-      })
-      .where(eq(income.id, id));
-
-    // 5. Update journal entries to reflect new amount/description
-    const journalResult = await updatePaymentJournalEntries({
-      incomeId: id,
-      newAmount,
-      date: data.date,
-      description: finalDescription,
-      divisionId: data.divisionId,
+        divisionId: data.divisionId,
+        tx,
+      });
+      if (journalResult.error) {
+        throw new Error(`Payment journal update failed: ${journalResult.error}`);
+      }
     });
-    if (journalResult.error) {
-      console.warn('Payment journal update warning:', journalResult.error);
-    }
 
     // 6. Revalidate cache
     revalidatePath('/billing/payments');
@@ -1026,6 +1088,9 @@ export async function updateClientPayment(
 
     return { success: true };
   } catch (err) {
+    if (err instanceof PaymentValidationError) {
+      return { error: err.message };
+    }
     console.error('Failed to update client payment:', err);
     return { error: 'Failed to update payment record.' };
   }
@@ -1049,8 +1114,9 @@ export async function getClientOutstandingInvoicesForEdit(
   clientId: string,
   currentPaymentId: string,
 ) {
+  await getSessionOrRedirect();
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
 
     // 1. Fetch outstanding invoices
@@ -1116,8 +1182,9 @@ export async function getClientCreditBalanceForEdit(
   clientId: string,
   currentPaymentId: string,
 ): Promise<number> {
+  await getSessionOrRedirect();
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
 
     // 1. Sum active credit notes that did not originate from this payment
@@ -1158,7 +1225,7 @@ export async function getClientCreditBalanceForEdit(
     const [incomeAgg] = await db
       .select({ totalPaid: sql<string>`coalesce(sum(${income.amount}), 0)` })
       .from(income)
-      .where(and(eq(income.clientId, clientId), sql`${income.id} NOT IN ${excludedPaymentIds}`));
+      .where(and(eq(income.clientId, clientId), notInArray(income.id, excludedPaymentIds)));
 
     // 4. Legacy allocations excluding current payment and credit-note-tied payments
     const [allocationAgg] = await db
@@ -1168,7 +1235,7 @@ export async function getClientCreditBalanceForEdit(
       .where(
         and(
           eq(invoices.clientId, clientId),
-          sql`${paymentAllocations.incomeId} NOT IN ${excludedPaymentIds}`,
+          notInArray(paymentAllocations.incomeId, excludedPaymentIds),
         ),
       );
 

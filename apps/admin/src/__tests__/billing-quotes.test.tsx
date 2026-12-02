@@ -52,7 +52,9 @@ import {
 } from '@pmg/db';
 
 vi.mock('@/lib/auth', () => ({
-  getSessionOrRedirect: vi.fn().mockResolvedValue({ user: { id: 'user-1' } }),
+  getSessionOrRedirect: vi
+    .fn()
+    .mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } }),
 }));
 
 import { getSessionOrRedirect } from '@/lib/auth';
@@ -118,7 +120,9 @@ import QuotesPage from '@/app/(admin)/billing/quotes/page';
 describe('Billing Quotations Module', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(getSessionOrRedirect).mockResolvedValue({ user: { id: 'user-1' } } as any);
+    vi.mocked(getSessionOrRedirect).mockResolvedValue({
+      user: { id: 'user-1', role: 'admin', isActive: true },
+    } as any);
     vi.mocked(getNextDocumentNumber).mockResolvedValue('Q-2026-0001');
     vi.mocked(getQuotationMonthlySummaries).mockResolvedValue([]);
     vi.mocked(getOrganisationSettings).mockResolvedValue({ vatNumber: '4123456789' } as any);

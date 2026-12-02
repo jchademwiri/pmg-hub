@@ -151,7 +151,7 @@ const submitted = result?.data?.success === true;
 
               <!-- Cloudflare Turnstile -->
               {import.meta.env.TURNSTILE_SITE_KEY && (
-                <div class="cf-turnstile" data-sitekey={import.meta.env.TURNSTILE_SITE_KEY} data-action="_turnstile" data-theme="auto"></div>
+                <div class="cf-turnstile" data-sitekey={import.meta.env.TURNSTILE_SITE_KEY} data-action="lead" data-response-field-name="_turnstile" data-theme="auto"></div>
               )}
 
               <!-- Submit -->
@@ -283,6 +283,11 @@ const submitted = result?.data?.success === true;
 
   if (form && btn && btnText && btnLoading) {
     form.addEventListener('submit', (e) => {
+      if (!form.checkValidity()) {
+        e.preventDefault();
+        form.reportValidity();
+        return;
+      }
       btn.disabled = true;
       btnText.classList.add('hidden');
       btnLoading.classList.remove('hidden');

@@ -276,7 +276,7 @@ export async function getPaginatedActiveSessions({
             location: 'Active now',
             lastActive: 'Now',
             current: true,
-            ipAddress: '127.0.0.1',
+            ipAddress: 'unknown',
           },
         ],
         totalCount: 1,

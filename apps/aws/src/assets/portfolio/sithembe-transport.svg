@@ -1,0 +1,15 @@
+<svg width="800" height="600" viewBox="0 0 800 600" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="800" y2="600" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#09090b"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#bg)"/>
+  <rect x="52" y="52" width="696" height="496" rx="20" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.16)" stroke-width="2"/>
+  <circle cx="92" cy="92" r="7" fill="rgba(255,255,255,0.45)"/>
+  <circle cx="116" cy="92" r="7" fill="rgba(255,255,255,0.3)"/>
+  <circle cx="140" cy="92" r="7" fill="rgba(255,255,255,0.2)"/>
+  <text x="400" y="286" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="34" font-weight="700" fill="#ffffff">Sithembe Transportation</text>
+  <text x="400" y="332" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="20" font-weight="500" fill="rgba(255,255,255,0.8)">Logistics &amp; Infrastructure Development</text>
+</svg>

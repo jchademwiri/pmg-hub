@@ -251,7 +251,6 @@ export async function ensurePmgShareReserveAccount() {
  * Returns all chart accounts ordered by code.
  */
 export async function getAllChartAccounts() {
-  await ensureCoreChartAccounts();
   return db.select().from(chartAccounts).orderBy(asc(chartAccounts.code));
 }
 
@@ -259,7 +258,6 @@ export async function getAllChartAccounts() {
  * Returns only active chart accounts ordered by code.
  */
 export async function getActiveChartAccounts() {
-  await ensurePmgShareReserveAccount();
   return db
     .select()
     .from(chartAccounts)
@@ -517,13 +515,14 @@ export function validateJournalLines(
     };
   }
 
-  const diff = Math.abs(totalDebits - totalCredits);
-  if (diff > 0.01) {
+  const totalDebitsCents = Math.round(totalDebits * 100);
+  const totalCreditsCents = Math.round(totalCredits * 100);
+  if (totalDebitsCents !== totalCreditsCents) {
     return {
       valid: false,
       totalDebits,
       totalCredits,
-      error: `Journal entry does not balance. Debits (R${totalDebits.toFixed(2)}) ≠ Credits (R${totalCredits.toFixed(2)}).`,
+      error: `Journal entry does not balance. Debits (R${(totalDebitsCents / 100).toFixed(2)}) ≠ Credits (R${(totalCreditsCents / 100).toFixed(2)}).`,
     };
   }
 
@@ -560,7 +559,11 @@ export async function getNextJournalEntryNumber(
     dateStr = new Date().toISOString().slice(0, 10);
   }
 
-  const year = new Date(dateStr).getFullYear();
+  const parsedYear = Number(dateStr.slice(0, 4));
+  const year =
+    Number.isInteger(parsedYear) && parsedYear >= 1900 && parsedYear <= 2100
+      ? parsedYear
+      : new Date().getUTCFullYear();
   const prefix = `JE-${year}-`;
   const client = tx || db;
 
@@ -678,7 +681,7 @@ export function resolvePeriodDateRange(period?: string): { startDate?: string; e
 
   // Annual Financial Year, e.g. "2027-FY" or "2026-FY"
   if (period.endsWith('-FY')) {
-    const fyYear = parseInt(period.split('-')[0], 10);
+    const fyYear = parseInt(period.split('-')[0] ?? '', 10);
     const startYear = fyYear - 1;
     const isLeap = (fyYear % 4 === 0 && fyYear % 100 !== 0) || fyYear % 400 === 0;
     const febDays = isLeap ? 29 : 28;
@@ -690,7 +693,7 @@ export function resolvePeriodDateRange(period?: string): { startDate?: string; e
 
   // Monthly, e.g. "2026-03"
   if (/^\d{4}-\d{2}$/.test(period)) {
-    const [y, m] = period.split('-').map(Number);
+    const [y = 0, m = 1] = period.split('-').map(Number);
     const lastDay = new Date(y, m, 0).getDate();
     return {
       startDate: `${period}-01`,
@@ -847,6 +850,7 @@ export async function getBalanceSheet(
   const range = resolvePeriodDateRange(period);
   const effectiveEnd = endDate || range.endDate;
 
+  // Balance Sheet is cumulative inception-to-date through `effectiveEnd`
   const entryConditions = [eq(journalEntries.status, 'posted')];
   if (divisionId) entryConditions.push(eq(journalEntries.divisionId, divisionId));
   if (effectiveEnd) entryConditions.push(sql`${journalEntries.entryDate} <= ${effectiveEnd}`);
@@ -1039,6 +1043,7 @@ export async function getCashFlowStatement(
   ];
   const netOperatingCashFlow = Number((cashReceipts + cashOperatingPayments).toFixed(2));
 
+  // Include investing (Fixed Assets 15xx) and financing (Long-term liabilities / Share Capital 3010 / Drawings 3030)
   const investingFinancingActivities: CashFlowCategoryRow[] = [];
   if (Math.abs(cashInvesting) >= 0.01) {
     investingFinancingActivities.push({
@@ -2047,7 +2052,7 @@ export async function getAnnualFinancialStatements(
   const nowMonth = new Date().getMonth() + 1;
   const defaultFyNum = nowMonth >= 3 ? currentYearNum + 1 : currentYearNum;
 
-  const targetYearNum = period ? parseInt(period.split('-')[0], 10) : defaultFyNum;
+  const targetYearNum = period ? parseInt(period.split('-')[0] ?? '', 10) : defaultFyNum;
   const priorYearNum = targetYearNum - 1;
 
   const currentPeriodKey = `${targetYearNum}-FY`;

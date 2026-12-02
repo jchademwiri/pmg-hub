@@ -1,8 +1,11 @@
 import 'server-only';
 
 import { createHash, createHmac } from 'crypto';
+import { ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
 
-import { getDb, sql } from '@pmg/db';
+import { getDb, sql, withAdminContext } from '@pmg/db';
+
+const EXCLUDED_BACKUP_TABLES = new Set(['user', 'session', 'account', 'verification']);
 
 export type ExportType = 'income-expenses' | 'invoices' | 'clients' | 'full-json';
 
@@ -83,12 +86,6 @@ function amzDate(date: Date) {
 
 function normalizePrefix(prefix: string) {
   return prefix.replace(/^\/+|\/+$/g, '');
-}
-
-function canonicalQueryString(params: Record<string, string>) {
-  return new URLSearchParams(
-    Object.entries(params).sort(([a], [b]) => a.localeCompare(b)),
-  ).toString();
 }
 
 function getR2Config(): R2Config | null {
@@ -232,6 +229,7 @@ export async function buildDatabaseBackupPayload(): Promise<BackupPayload> {
   const schema: Record<string, TableColumnSchema[]> = {};
   for (const col of schemaRows) {
     const table = String(col.tableName);
+    if (EXCLUDED_BACKUP_TABLES.has(table)) continue;
     if (!schema[table]) schema[table] = [];
     schema[table].push({
       name: String(col.columnName),
@@ -245,6 +243,7 @@ export async function buildDatabaseBackupPayload(): Promise<BackupPayload> {
 
   for (const table of tables) {
     const name = String(table.name);
+    if (EXCLUDED_BACKUP_TABLES.has(name)) continue;
     const result = await getDb().execute(sql.raw(`SELECT * FROM ${quoteIdent(name)}`));
     data[name] = result.rows as Record<string, unknown>[];
   }
@@ -255,31 +254,6 @@ export async function buildDatabaseBackupPayload(): Promise<BackupPayload> {
     schema,
     tables: data,
   };
-}
-
-function parseXmlTag(value: string, tag: string) {
-  const match = value.match(new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`));
-  return (
-    match?.[1]
-      ?.replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&apos;/g, "'") ?? ''
-  );
-}
-
-function parseR2ListObjects(xml: string): BackupObject[] {
-  return [...xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)]
-    .map((match) => {
-      const content = match[1] ?? '';
-      return {
-        key: parseXmlTag(content, 'Key'),
-        lastModified: parseXmlTag(content, 'LastModified'),
-        sizeBytes: Number(parseXmlTag(content, 'Size') || 0),
-      };
-    })
-    .filter((object) => object.key.endsWith('.json'));
 }
 
 export async function buildExport(type: ExportType) {
@@ -369,6 +343,7 @@ async function signedR2Request({
 
   const init: RequestInit = {
     method,
+    signal: AbortSignal.timeout(30_000),
     headers: {
       Authorization: authorization,
       'Content-Type': contentType,
@@ -420,24 +395,42 @@ export async function listDatabaseBackups(): Promise<BackupObject[]> {
   if (!config) return [];
 
   const prefix = normalizePrefix(config.prefix);
-  const query = canonicalQueryString({
-    'list-type': '2',
-    prefix: `${prefix}/`,
+  const client = new S3Client({
+    region: 'auto',
+    endpoint: `https://${config.accountId}.r2.cloudflarestorage.com`,
+    credentials: {
+      accessKeyId: config.accessKeyId,
+      secretAccessKey: config.secretAccessKey,
+    },
   });
 
-  const response = await signedR2Request({
-    method: 'GET',
-    query,
-    contentType: 'application/octet-stream',
-  });
+  const objects: BackupObject[] = [];
+  let continuationToken: string | undefined;
 
-  if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    throw new Error(`Cloudflare R2 list failed (${response.status}). ${detail}`.trim());
-  }
+  do {
+    const response = await client.send(
+      new ListObjectsV2Command({
+        Bucket: config.bucket,
+        Prefix: `${prefix}/`,
+        ContinuationToken: continuationToken,
+      }),
+      { abortSignal: AbortSignal.timeout(30_000) },
+    );
 
-  const xml = await response.text();
-  return parseR2ListObjects(xml).sort((a, b) => b.lastModified.localeCompare(a.lastModified));
+    for (const item of response.Contents ?? []) {
+      if (item.Key && item.Key.endsWith('.json')) {
+        objects.push({
+          key: item.Key,
+          lastModified: item.LastModified ? item.LastModified.toISOString() : '',
+          sizeBytes: Number(item.Size ?? 0),
+        });
+      }
+    }
+
+    continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
+  } while (continuationToken);
+
+  return objects.sort((a, b) => b.lastModified.localeCompare(a.lastModified));
 }
 
 async function getBackupObject(key: string) {
@@ -610,12 +603,46 @@ export async function restoreDatabaseBackup(key: string) {
   }
 
   const publicTables = new Set(await getPublicTableNames());
-  const backupTables = Object.keys(parsed.tables).filter((table) => publicTables.has(table));
+  const backupTables = Object.keys(parsed.tables).filter(
+    (table) => publicTables.has(table) && !EXCLUDED_BACKUP_TABLES.has(table),
+  );
   if (backupTables.length === 0) {
     throw new Error('Selected backup does not contain restorable public tables.');
   }
 
-  const db = getDb();
+  // Validate backup row shapes and column names against live public schema
+  const colRows = await getRows(sql`
+    SELECT table_name AS "tableName", column_name AS "columnName"
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+  `);
+  const validColsByTable = new Map<string, Set<string>>();
+  for (const row of colRows) {
+    const tName = String(row.tableName);
+    if (!validColsByTable.has(tName)) validColsByTable.set(tName, new Set());
+    validColsByTable.get(tName)!.add(String(row.columnName));
+  }
+
+  for (const table of backupTables) {
+    const rows = parsed.tables[table];
+    if (!Array.isArray(rows)) {
+      throw new Error(`Invalid backup data for table "${table}": expected array of rows.`);
+    }
+    const allowedCols = validColsByTable.get(table) ?? new Set<string>();
+    for (const row of rows) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) {
+        throw new Error(`Invalid backup row format in table "${table}".`);
+      }
+      for (const colKey of Object.keys(row as Record<string, unknown>)) {
+        if (!allowedCols.has(colKey)) {
+          throw new Error(
+            `Backup column "${table}.${colKey}" does not exist in current database schema.`,
+          );
+        }
+      }
+    }
+  }
+
   const dependencies = await getTableDependencies(backupTables);
   const backupTableSet = new Set(backupTables);
   const cascadeTables = await getCascadeTruncatedTables(backupTables);
@@ -630,7 +657,7 @@ export async function restoreDatabaseBackup(key: string) {
   const restoreOrder = sortTablesByDependencies(backupTables, dependencies);
   const quotedTables = backupTables.map(quoteIdent).join(', ');
 
-  await db.transaction(async (tx) => {
+  await withAdminContext(async (tx) => {
     await tx.execute(sql.raw(`TRUNCATE TABLE ${quotedTables} RESTART IDENTITY CASCADE`));
 
     for (const table of restoreOrder) {

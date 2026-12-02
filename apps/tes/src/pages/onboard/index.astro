@@ -145,7 +145,7 @@ const BRAND = {
 					{/* Cloudflare Turnstile */}
 					{import.meta.env.TURNSTILE_SITE_KEY && (
 						<div class="flex justify-center my-2">
-							<div class="cf-turnstile" data-sitekey={import.meta.env.TURNSTILE_SITE_KEY} data-action="_turnstile" data-theme="dark"></div>
+							<div class="cf-turnstile" data-sitekey={import.meta.env.TURNSTILE_SITE_KEY} data-action="onboarding" data-response-field-name="_turnstile" data-theme="dark"></div>
 						</div>
 					)}
 
@@ -285,7 +285,7 @@ const BRAND = {
 	<script>
 		const loadedAtInput = document.getElementById('tes-onboard-loaded-at') as HTMLInputElement | null;
 		if (loadedAtInput) {
-			loadedAtInput.value = Date.now().toString();
+			loadedAtInput.value = new Date().toISOString();
 		}
 
 		const form = document.getElementById('tes-onboard-form') as HTMLFormElement | null;

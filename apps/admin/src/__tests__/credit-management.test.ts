@@ -113,7 +113,9 @@ vi.mock('@pmg/db', () => ({
 }));
 
 vi.mock('@/lib/auth', () => ({
-  getSessionOrRedirect: vi.fn().mockResolvedValue({ user: { id: 'user-1' } }),
+  getSessionOrRedirect: vi
+    .fn()
+    .mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } }),
 }));
 
 import { getSessionOrRedirect } from '@/lib/auth';
@@ -161,7 +163,9 @@ describe('Credit Management Server Actions', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mockDbTransaction.mockImplementation(async (callback) => await callback(dbMock));
-    vi.mocked(getSessionOrRedirect).mockResolvedValue({ user: { id: 'user-1' } } as any);
+    vi.mocked(getSessionOrRedirect).mockResolvedValue({
+      user: { id: 'user-1', role: 'admin', isActive: true },
+    } as any);
     mockIsPeriodClosed.mockResolvedValue(false);
     mockGetMinAllowedDate.mockResolvedValue('2026-01-01');
     mockGetMinDateErrorMessage.mockReturnValue('Period is closed.');
@@ -399,11 +403,7 @@ describe('Credit Management Server Actions', () => {
     });
 
     it('returns error if credit note not found', async () => {
-      mockDbSelect.mockReturnValue({
-        from: vi.fn().mockReturnValue({
-          where: vi.fn().mockResolvedValue([]),
-        }),
-      });
+      mockDbSelect.mockReturnValue(chain([]));
 
       const res = await refundCredit({
         creditNoteId: 'cn-1',
@@ -415,13 +415,9 @@ describe('Credit Management Server Actions', () => {
     });
 
     it('returns error if credit note is voided', async () => {
-      mockDbSelect.mockReturnValue({
-        from: vi.fn().mockReturnValue({
-          where: vi
-            .fn()
-            .mockResolvedValue([{ id: 'cn-1', status: 'void', amountRemaining: '500.00' }]),
-        }),
-      });
+      mockDbSelect.mockReturnValue(
+        chain([{ id: 'cn-1', status: 'void', amountRemaining: '500.00' }]),
+      );
 
       const res = await refundCredit({
         creditNoteId: 'cn-1',
@@ -433,13 +429,9 @@ describe('Credit Management Server Actions', () => {
     });
 
     it('returns error if credit note is expired', async () => {
-      mockDbSelect.mockReturnValue({
-        from: vi.fn().mockReturnValue({
-          where: vi
-            .fn()
-            .mockResolvedValue([{ id: 'cn-1', status: 'expired', amountRemaining: '500.00' }]),
-        }),
-      });
+      mockDbSelect.mockReturnValue(
+        chain([{ id: 'cn-1', status: 'expired', amountRemaining: '500.00' }]),
+      );
 
       const res = await refundCredit({
         creditNoteId: 'cn-1',
@@ -451,13 +443,9 @@ describe('Credit Management Server Actions', () => {
     });
 
     it('returns error if amount exceeds available credit', async () => {
-      mockDbSelect.mockReturnValue({
-        from: vi.fn().mockReturnValue({
-          where: vi
-            .fn()
-            .mockResolvedValue([{ id: 'cn-1', status: 'active', amountRemaining: '50.00' }]),
-        }),
-      });
+      mockDbSelect.mockReturnValue(
+        chain([{ id: 'cn-1', status: 'active', amountRemaining: '50.00' }]),
+      );
 
       const res = await refundCredit({
         creditNoteId: 'cn-1',
@@ -469,15 +457,9 @@ describe('Credit Management Server Actions', () => {
     });
 
     it('creates refund record and updates credit note successfully', async () => {
-      mockDbSelect.mockReturnValue({
-        from: vi.fn().mockReturnValue({
-          where: vi
-            .fn()
-            .mockResolvedValue([
-              { id: 'cn-1', clientId: 'client-1', status: 'active', amountRemaining: '500.00' },
-            ]),
-        }),
-      });
+      mockDbSelect.mockReturnValue(
+        chain([{ id: 'cn-1', clientId: 'client-1', status: 'active', amountRemaining: '500.00' }]),
+      );
 
       const res = await refundCredit({
         creditNoteId: 'cn-1',

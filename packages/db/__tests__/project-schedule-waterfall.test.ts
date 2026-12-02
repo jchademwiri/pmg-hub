@@ -11,6 +11,7 @@ function makeTender(
     clientId: 'client-1',
     divisionId: null,
     projectReference: overrides.projectReference ?? overrides.id,
+    description: overrides.description ?? null,
     closingDate: overrides.closingDate ?? '2026-07-20',
     effortDays: overrides.effortDays ?? 2,
     actualEffortDays: null,

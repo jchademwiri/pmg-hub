@@ -1,20 +1,16 @@
 import { NextResponse } from 'next/server';
 import { authorizeCronRequest } from '@/lib/cron-auth';
-import { generateAndSendBillingDigest } from '@/actions/billing/digest';
+import { runBillingDigestInternal } from '@/lib/cron/internal-runners';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
 export async function GET(req: Request) {
-  // 1. Verify cron authorization
   const unauthorized = authorizeCronRequest(req);
   if (unauthorized) return unauthorized;
 
   try {
-    // 2. Execute daily 5:00 PM SAST billing digest aggregation and delivery
-    const result = await generateAndSendBillingDigest(undefined, {
-      isInternal: true,
-    });
+    const result = await runBillingDigestInternal();
 
     if (!result.success) {
       console.error('[CRON:BILLING_DIGEST] Digest failed:', result.error);

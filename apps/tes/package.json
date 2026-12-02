@@ -11,7 +11,8 @@
     "preview": "astro preview",
     "astro": "astro",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "check-types": "astro sync && tsc --noEmit"
   },
   "dependencies": {
     "@astrojs/partytown": "^2.1.9",
@@ -21,6 +22,8 @@
     "@pmg/emails": "workspace:*",
     "@pmg/tailwind-config": "workspace:*",
     "@pmg/utils": "workspace:*",
+    "@upstash/ratelimit": "^2.2.3",
+    "@upstash/redis": "^1.41.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vercel/analytics": "^2.0.1",
@@ -32,8 +35,10 @@
   "devDependencies": {
     "@astrojs/sitemap": "^3.7.6",
     "@tailwindcss/vite": "catalog:",
+    "@types/node": "^22.15.3",
     "fast-check": "^4.11.0",
     "tailwindcss": "catalog:",
+    "typescript": "catalog:",
     "vitest": "^5.1.2"
   }
 }

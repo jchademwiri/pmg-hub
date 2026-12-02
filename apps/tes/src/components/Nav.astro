@@ -2,6 +2,7 @@
 // Nav.astro - Fixed top navigation with scroll-spy
 ---
 
+<header>
 <nav
   id="site-nav"
   class="fixed top-0 left-0 right-0 w-full z-50 transition-all duration-300 px-6 md:px-12 py-4"
@@ -122,7 +123,7 @@
           <li>
             <a
               href={url}
-              class={`mobile-nav-link block py-3 text-muted-foreground hover:text-foreground text-base transition-colors ${i < 5 ? 'border-b border-border/50' : ''}`}
+              class={`mobile-nav-link block py-3 text-muted-foreground hover:text-foreground text-base transition-colors ${i < 6 ? 'border-b border-border/50' : ''}`}
             >
               {label}
             </a>
@@ -132,6 +133,7 @@
     </ul>
   </div>
 </nav>
+</header>
 
 <style>
   .nav-link::after {

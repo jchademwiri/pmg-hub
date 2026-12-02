@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { getDb, billingItems, billingLineItems, eq, and } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 import { hasBillingLineItemItemIdColumn } from './line-item-compat';
 
 // ── Schema ────────────────────────────────────────────────────────────────────
@@ -22,9 +23,12 @@ export type ItemInput = z.infer<typeof ItemSchema>;
 // ── createItem ────────────────────────────────────────────────────────────────
 
 export async function createItem(data: ItemInput): Promise<{ error?: string; id?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const parsed = ItemSchema.safeParse(data);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Validation error' };
@@ -55,9 +59,12 @@ export async function createItem(data: ItemInput): Promise<{ error?: string; id?
 // ── updateItem ────────────────────────────────────────────────────────────────
 
 export async function updateItem(id: string, data: ItemInput): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const parsed = ItemSchema.safeParse(data);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Validation error' };
@@ -88,9 +95,12 @@ export async function updateItem(id: string, data: ItemInput): Promise<{ error?:
 // ── archiveItem ───────────────────────────────────────────────────────────────
 
 export async function archiveItem(id: string): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const db = getDb();
     await db
       .update(billingItems)
@@ -108,9 +118,12 @@ export async function archiveItem(id: string): Promise<{ error?: string }> {
 // ── unarchiveItem ─────────────────────────────────────────────────────────────
 
 export async function unarchiveItem(id: string): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const db = getDb();
     await db
       .update(billingItems)
@@ -128,9 +141,12 @@ export async function unarchiveItem(id: string): Promise<{ error?: string }> {
 // ── deleteItem ────────────────────────────────────────────────────────────────
 
 export async function deleteItem(id: string): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const db = getDb();
 
     // Check if item is referenced in any invoice line items.

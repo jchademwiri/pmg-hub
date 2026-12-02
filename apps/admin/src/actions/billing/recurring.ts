@@ -1,5 +1,6 @@
 'use server';
 
+import * as React from 'react';
 import { revalidatePath } from 'next/cache';
 import {
   getDb,
@@ -23,12 +24,6 @@ import {
   getRecurringInvoiceById,
   type RecurringInvoiceDetail,
 } from '@pmg/db';
-import { getSessionOrRedirect } from '@/lib/auth';
-import { postInvoiceIssueJournalEntry, postExpenseJournalEntry } from '@/lib/accounting/posting';
-import { getSASTParts, getSASTToday, fmtDate, fmtDateLong, getEndOfMonth } from '@/lib/format';
-import { isPeriodClosed, getMinAllowedDate, getMinDateErrorMessage } from '@/lib/date-rules';
-import { generateBillingPdf } from '@/lib/server-billing-pdf';
-import { getPortalBaseUrl } from '@/lib/portal-url';
 import {
   createEmailClient,
   InvoiceDeliveryEmail,
@@ -39,9 +34,16 @@ import {
   resolveResendApiKey,
   resolveDefaultFromEmail,
 } from '@pmg/emails';
-import React from 'react';
+import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
+import { postExpenseJournalEntry } from '@/lib/accounting/posting';
+import { fmtDate, getSASTParts, getSASTToday } from '@/lib/format';
+import { getPortalBaseUrl } from '@/lib/portal-url';
+import { generateBillingPdf } from '@/lib/server-billing-pdf';
+import { isPeriodClosed, getMinAllowedDate, getMinDateErrorMessage } from '@/lib/date-rules';
+import { runRecurringBillingInternal, type RecurringFrequency } from '@/lib/cron/internal-runners';
 
-export type RecurringFrequency = 'monthly' | 'quarterly' | 'semi_annually' | 'annually';
+export type { RecurringFrequency };
 
 const FREQUENCY_MONTHS: Record<RecurringFrequency, number> = {
   monthly: 1,
@@ -90,7 +92,7 @@ function calcTotals(
   discountType?: 'percent' | 'amount' | null,
   discountValue?: number | null,
 ) {
-  let subtotal = 0;
+  let subtotalCents = 0;
   for (const item of lineItems) {
     const rawTotal = item.quantity * item.unitPrice;
     const itemDiscountVal = item.discountValue ?? 0;
@@ -100,20 +102,24 @@ function calcTotals(
         : item.discountType === 'amount'
           ? Math.min(itemDiscountVal, rawTotal)
           : 0;
-    subtotal += Math.round((rawTotal - itemDiscountAmount) * 100) / 100;
+    subtotalCents += Math.round((rawTotal - itemDiscountAmount) * 100);
   }
+  const subtotal = subtotalCents / 100;
 
   const discountVal = discountValue ?? 0;
-  const discountAmount =
+  const rawDiscount =
     discountType === 'percent'
       ? subtotal * (discountVal / 100)
       : discountType === 'amount'
         ? Math.min(discountVal, subtotal)
         : 0;
+  const discountCents = Math.min(subtotalCents, Math.max(0, Math.round(rawDiscount * 100)));
+  const discountAmount = discountCents / 100;
 
-  const vatBase = subtotal - discountAmount;
-  const vatAmount = vatEnabled ? vatBase * 0.15 : 0;
-  const total = vatBase + vatAmount;
+  const vatBaseCents = subtotalCents - discountCents;
+  const vatCents = vatEnabled ? Math.round(vatBaseCents * 0.15) : 0;
+  const vatAmount = vatCents / 100;
+  const total = (vatBaseCents + vatCents) / 100;
 
   return { subtotal, discountAmount, vatAmount, total };
 }
@@ -301,8 +307,12 @@ function advanceNextRunDate(
 export async function createRecurringInvoice(
   data: CreateRecurringInvoiceInput,
 ): Promise<{ error?: string; id?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const db = getDb();
 
     if (!data.clientId) return { error: 'Client is required.' };
@@ -448,8 +458,12 @@ export async function updateRecurringInvoice(
   id: string,
   data: UpdateRecurringInvoiceInput,
 ): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
 
     if (!data.clientId) return { error: 'Client is required.' };
@@ -556,8 +570,12 @@ export async function updateRecurringInvoice(
 }
 
 export async function deleteRecurringInvoice(id: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
 
     const [schedule] = await db
@@ -589,8 +607,12 @@ export async function setRecurringInvoiceStatus(
   id: string,
   status: 'active' | 'paused' | 'cancelled',
 ): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
     await db
       .update(recurringInvoices)
@@ -604,215 +626,17 @@ export async function setRecurringInvoiceStatus(
   }
 }
 
-export interface TriggerRecurringBillingOptions {
-  isInternal?: boolean;
-  userId?: string;
-}
-
-/**
- * Triggers recurring invoice generation for all active schedules due on or before asOfDate (defaults to today).
- * Issues real invoices, posts Dr 1100 AR / Cr 4010 Revenue (+ Cr 2150 VAT if enabled), advances nextRunDate,
- * and asynchronously sends email receipts.
- */
 export async function triggerRecurringBillingRun(
   asOfDate?: string,
-  options?: TriggerRecurringBillingOptions,
 ): Promise<{ error?: string; generatedCount?: number; emailFailureCount?: number }> {
-  try {
-    const db = getDb();
-    let currentUserId: string;
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
-    if (options?.isInternal) {
-      if (options.userId) {
-        currentUserId = options.userId;
-      } else {
-        const [adminUser] = await db.select({ id: user.id }).from(user).limit(1);
-        currentUserId = adminUser?.id ?? 'system';
-      }
-    } else {
-      const session = await getSessionOrRedirect();
-      currentUserId = session.user.id;
-    }
+  const result = await runRecurringBillingInternal(asOfDate, { userId: session.user.id });
 
-    const todayStr = asOfDate || getSASTToday();
-
-    // Select active recurring schedules due on or before today
-    const dueSchedules = await db
-      .select()
-      .from(recurringInvoices)
-      .where(
-        and(
-          eq(recurringInvoices.status, 'active'),
-          sql`${recurringInvoices.nextRunDate} <= ${todayStr}::date`,
-        ),
-      );
-
-    if (dueSchedules.length === 0) {
-      return { generatedCount: 0 };
-    }
-
-    let generatedCount = 0;
-    let emailFailureCount = 0;
-
-    for (const schedule of dueSchedules) {
-      // Safety net: a schedule already past its end date should have been
-      // paused when a previous run advanced it there. Pause it now instead
-      // of generating another invoice.
-      if (schedule.endDate && schedule.nextRunDate > schedule.endDate) {
-        await db
-          .update(recurringInvoices)
-          .set({ status: 'paused', updatedAt: new Date() })
-          .where(eq(recurringInvoices.id, schedule.id));
-        continue;
-      }
-
-      const lineItems = await db
-        .select()
-        .from(recurringLineItems)
-        .where(eq(recurringLineItems.recurringInvoiceId, schedule.id));
-
-      if (lineItems.length === 0) continue;
-
-      const invoiceDate = todayStr;
-      const dueDate = getEndOfMonth(invoiceDate);
-      const billingPeriod = invoiceDate.slice(0, 7); // YYYY-MM
-
-      // Guard against double-generation for the same schedule + month (e.g. a
-      // double-click on "Run Billing Now", or two overlapping runs). The
-      // partial unique index on (recurring_invoice_id, billing_period) is the
-      // authoritative guard; this check just avoids burning a document number.
-      const [existing] = await db
-        .select({ id: invoices.id })
-        .from(invoices)
-        .where(
-          and(
-            eq(invoices.recurringInvoiceId, schedule.id),
-            eq(invoices.billingPeriod, billingPeriod),
-            ne(invoices.status, 'void'),
-          ),
-        )
-        .limit(1);
-      if (existing) continue;
-
-      const year = Number(invoiceDate.slice(0, 4));
-      const documentNumber = await getNextDocumentNumber(schedule.divisionId, 'invoice', year);
-
-      let insertedInvoiceId: string | undefined;
-
-      try {
-        await db.transaction(async (tx) => {
-          // 1. Insert official invoice in 'issued' status
-          const [inv] = await tx
-            .insert(invoices)
-            .values({
-              divisionId: schedule.divisionId,
-              clientId: schedule.clientId,
-              documentNumber,
-              status: 'issued',
-              invoiceDate,
-              dueDate,
-              reference: schedule.reference ?? 'Monthly Retainer & Hosting',
-              subtotal: schedule.subtotal,
-              discountType: schedule.discountType,
-              discountValue: schedule.discountValue,
-              discountAmount: schedule.discountAmount,
-              vatEnabled: schedule.vatEnabled,
-              vatAmount: schedule.vatAmount,
-              total: schedule.total,
-              notes: schedule.notes,
-              terms: schedule.terms,
-              recurringInvoiceId: schedule.id,
-              billingPeriod,
-              createdBy: currentUserId,
-            })
-            .returning({ id: invoices.id });
-
-          if (!inv) throw new Error('Failed to generate invoice.');
-          insertedInvoiceId = inv.id;
-
-          // 2. Insert billing line items
-          await tx.insert(billingLineItems).values(
-            lineItems.map((li) => ({
-              documentType: 'invoice' as const,
-              documentId: inv.id,
-              sortOrder: li.sortOrder,
-              itemId: li.itemId,
-              description: li.description,
-              quantity: li.quantity,
-              unitPrice: li.unitPrice,
-              discountType: li.discountType,
-              discountValue: li.discountValue,
-              discountAmount: li.discountAmount,
-              vatRate: li.vatRate,
-              lineTotal: li.lineTotal,
-            })),
-          );
-
-          // 3. Post double-entry journal entry
-          await postInvoiceIssueJournalEntry({
-            invoiceId: inv.id,
-            amount: parseFloat(schedule.total),
-            subtotal: parseFloat(schedule.subtotal),
-            vatAmount: parseFloat(schedule.vatAmount || '0'),
-            vatEnabled: schedule.vatEnabled,
-            date: invoiceDate,
-            description: `Recurring Invoice ${documentNumber} - ${schedule.reference || 'Retainer'}`,
-            divisionId: schedule.divisionId,
-            tx,
-          });
-
-          // 4. Advance next run date to the next cycle (monthly, quarterly, semi-annually, annually). If that
-          // would fall on or after the schedule's end date, auto-pause
-          // instead of leaving it active for a run that should never fire.
-          const nextDate = advanceNextRunDate(
-            invoiceDate,
-            schedule.billingCycleDay,
-            (schedule.frequency as RecurringFrequency) || 'monthly',
-          );
-          const reachedEndDate = schedule.endDate != null && nextDate > schedule.endDate;
-          await tx
-            .update(recurringInvoices)
-            .set({
-              lastRunDate: invoiceDate,
-              nextRunDate: nextDate,
-              status: reachedEndDate ? 'paused' : schedule.status,
-              updatedAt: new Date(),
-            })
-            .where(eq(recurringInvoices.id, schedule.id));
-
-          generatedCount++;
-        });
-      } catch (err) {
-        // A unique-violation on (recurring_invoice_id, billing_period) means a
-        // concurrent run already generated this month's invoice — skip it
-        // rather than failing the whole batch.
-        const code = (err as { code?: string })?.code;
-        if (code === '23505') continue;
-        throw err;
-      }
-
-      // Email the client (with their statement attached) once the invoice is
-      // committed. Best-effort: a delivery failure never undoes the invoice
-      // that was already issued, it's just reported back in the summary.
-      if (schedule.autoSendEmail && insertedInvoiceId) {
-        const emailResult = await sendRecurringInvoiceEmail({
-          invoiceId: insertedInvoiceId,
-          clientId: schedule.clientId,
-          divisionId: schedule.divisionId,
-          documentNumber,
-          invoiceDate,
-          dueDate,
-          reference: schedule.reference,
-          total: schedule.total,
-          sentBy: currentUserId,
-        });
-        if (emailResult.error) {
-          console.error(`Failed to email recurring invoice ${documentNumber}:`, emailResult.error);
-          emailFailureCount++;
-        }
-      }
-    }
-
+  if (!result.error) {
     try {
       revalidatePath('/billing/invoices');
       revalidatePath('/finance/recurring');
@@ -821,12 +645,9 @@ export async function triggerRecurringBillingRun(
     } catch {
       // Ignore static generation / request store errors outside Next.js request context
     }
-
-    return { generatedCount, emailFailureCount };
-  } catch (err) {
-    console.error('Failed to trigger recurring billing:', err);
-    return { error: 'Failed to process recurring invoices.' };
   }
+
+  return result;
 }
 
 // ── Outbound Vendor Recurring Subscriptions Actions ───────────────────────────
@@ -858,8 +679,12 @@ export interface UpdateRecurringExpenseInput {
 export async function createRecurringExpense(
   data: CreateRecurringExpenseInput,
 ): Promise<{ error?: string; id?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const db = getDb();
 
     if (!data.vendorName?.trim()) return { error: 'Vendor name is required.' };
@@ -902,8 +727,12 @@ export async function updateRecurringExpense(
   id: string,
   data: UpdateRecurringExpenseInput,
 ): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
 
     if (!data.vendorName?.trim()) return { error: 'Vendor name is required.' };
@@ -942,8 +771,12 @@ export async function updateRecurringExpense(
 }
 
 export async function deleteRecurringExpense(id: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
 
     await db.delete(recurringExpenses).where(eq(recurringExpenses.id, id));
@@ -991,8 +824,12 @@ export async function setRecurringExpenseStatus(
   id: string,
   status: 'active' | 'paused' | 'cancelled',
 ): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
     await db
       .update(recurringExpenses)
@@ -1015,8 +852,12 @@ export async function markRecurringExpenseAsPaid(
   id: string,
   paymentDateOrOptions?: string | { paymentDate?: string; actualAmount?: number },
 ): Promise<{ error?: string; expenseId?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
     const opts =
       typeof paymentDateOrOptions === 'string'

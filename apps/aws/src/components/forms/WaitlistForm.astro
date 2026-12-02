@@ -8,9 +8,7 @@ import { ArrowRight, CheckCircle2, Loader2, Mail } from "lucide-astro";
     class="flex flex-col gap-2 rounded-2xl border border-slate-100 bg-white p-2 shadow-xl shadow-slate-200/50 transition-all duration-300 sm:flex-row dark:border-slate-800 dark:bg-slate-900 dark:shadow-none"
   >
     <div class="relative flex-1">
-      <div
-        class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400"
-      >
+      <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
         <Mail class="h-5 w-5" />
       </div>
       <input
@@ -42,74 +40,96 @@ import { ArrowRight, CheckCircle2, Loader2, Mail } from "lucide-astro";
         <Loader2 class="h-4 w-4 animate-spin" />
       </span>
     </button>
+
+    {import.meta.env.TURNSTILE_SITE_KEY && (
+      <div class="w-full pt-2 sm:col-span-full">
+        <div
+          class="cf-turnstile"
+          data-sitekey={import.meta.env.TURNSTILE_SITE_KEY}
+          data-action="waitlist"
+          data-response-field-name="_turnstile"
+          data-theme="auto"
+        />
+      </div>
+    )}
   </form>
 
   <div
     id="waitlist-message"
     class="mt-4 hidden text-center text-sm font-medium"
-  >
-  </div>
+  ></div>
 
-  <div
-    class="mt-4 flex items-center justify-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400"
-  >
+  <div class="mt-4 flex items-center justify-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
     <CheckCircle2 class="h-3 w-3 text-green-600 dark:text-green-500" />
     <span>No spam. Unsubscribe anytime.</span>
   </div>
 </div>
 
-<script is:inline>
-  {
-    const form = document.getElementById("waitlist-form");
-    const messageEl = document.getElementById("waitlist-message");
-    const submitBtn = document.getElementById("waitlist-submit-btn");
-    const btnText = submitBtn?.querySelector(".btn-text");
-    const btnIcon = submitBtn?.querySelector(".btn-icon");
-    const btnLoader = submitBtn?.querySelector(".btn-loader");
-    const emailInput = document.getElementById("waitlist-email");
+<script>
+  import { actions, isActionError } from "astro:actions";
 
-    // Set timestamp on page load for time-based bot detection
-    const loadedAtEl = document.getElementById("loaded-at");
-    if (loadedAtEl && !loadedAtEl.value)
-      loadedAtEl.value = new Date().toISOString();
+  const form = document.getElementById(
+    "waitlist-form",
+  ) as HTMLFormElement | null;
+  const messageEl = document.getElementById("waitlist-message");
+  const submitBtn = document.getElementById(
+    "waitlist-submit-btn",
+  ) as HTMLButtonElement | null;
+  const btnText = submitBtn?.querySelector(".btn-text");
+  const btnIcon = submitBtn?.querySelector(".btn-icon");
+  const btnLoader = submitBtn?.querySelector(".btn-loader");
+  const emailInput = document.getElementById(
+    "waitlist-email",
+  ) as HTMLInputElement | null;
 
-    function handleSubmit(e) {
-      e.preventDefault();
+  const loadedAtEl = document.getElementById(
+    "loaded-at",
+  ) as HTMLInputElement | null;
+  if (loadedAtEl && !loadedAtEl.value) {
+    loadedAtEl.value = new Date().toISOString();
+  }
 
-      if (!form || !messageEl || !submitBtn || !emailInput) return;
+  async function handleSubmit(e: Event) {
+    e.preventDefault();
+    if (!form || !messageEl || !submitBtn || !emailInput) return;
 
-      const formData = new FormData(form);
+    const formData = new FormData(form);
+    const honeypot = formData.get("_company_url");
+    if (honeypot) return;
 
-      // Bot protection: reject honeypot submissions silently
-      const honeypot = formData.get("_company_url");
-      if (honeypot) return;
-      const email = formData.get("email");
+    messageEl.classList.add("hidden");
+    messageEl.classList.remove("text-green-600", "text-red-600");
+    submitBtn.disabled = true;
+    emailInput.disabled = true;
+    btnText?.classList.add("hidden");
+    btnIcon?.classList.add("hidden");
+    btnLoader?.classList.remove("hidden");
 
-      // Reset state
-      messageEl.classList.add("hidden");
-      messageEl.classList.remove("text-green-600", "text-red-600");
-      submitBtn.disabled = true;
-      emailInput.disabled = true;
-      btnText?.classList.add("hidden");
-      btnIcon?.classList.add("hidden");
-      btnLoader?.classList.remove("hidden");
+    const { data, error } = await actions.joinWaitlist(formData);
 
-      console.log("Waitlist form submitted:", { email });
-
-      messageEl.textContent = "You're on the list! We'll be in touch.";
+    if (error) {
+      messageEl.textContent = isActionError(error)
+        ? error.message
+        : "Could not join waitlist. Please try again.";
+      messageEl.classList.add("text-red-600");
+    } else if (data?.success) {
+      messageEl.textContent =
+        data.message || "You're on the list! We'll be in touch.";
       messageEl.classList.add("text-green-600");
       form.reset();
-
-      messageEl.classList.remove("hidden");
-      submitBtn.disabled = false;
-      emailInput.disabled = false;
-      btnText?.classList.remove("hidden");
-      btnIcon?.classList.remove("hidden");
-      btnLoader?.classList.add("hidden");
+      if (loadedAtEl) loadedAtEl.value = new Date().toISOString();
+      (window as any).turnstile?.reset();
     }
 
-    if (form) {
-      form.addEventListener("submit", handleSubmit);
-    }
+    messageEl.classList.remove("hidden");
+    submitBtn.disabled = false;
+    emailInput.disabled = false;
+    btnText?.classList.remove("hidden");
+    btnIcon?.classList.remove("hidden");
+    btnLoader?.classList.add("hidden");
+  }
+
+  if (form) {
+    form.addEventListener("submit", handleSubmit);
   }
 </script>

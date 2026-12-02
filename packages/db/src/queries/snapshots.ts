@@ -63,7 +63,9 @@ export async function getAllSnapshotsWithOpenMonths(): Promise<SnapshotRow[]> {
   }
 
   // Iterate month by month from earliestPeriod to currentPeriod
-  let [y, m] = earliestPeriod.split('-').map(Number);
+  const [yInit = 0, mInit = 1] = earliestPeriod.split('-').map(Number);
+  let y = yInit;
+  let m = mInit;
   while (true) {
     const p = `${y}-${String(m).padStart(2, '0')}`;
     if (p > currentPeriod) break;

@@ -4,14 +4,19 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { db, leads, clients, eq } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 import { LeadStatusSchema, LeadNotesSchema, CreateLeadSchema } from './schemas';
 
 export async function updateLeadStatus(
   id: string,
   formData: FormData,
 ): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const raw = Object.fromEntries(formData);
     const result = LeadStatusSchema.safeParse(raw);
     if (!result.success) {
@@ -31,8 +36,12 @@ export async function updateLeadStatus(
 }
 
 export async function updateLeadNotes(id: string, formData: FormData): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const raw = Object.fromEntries(formData);
     const result = LeadNotesSchema.safeParse(raw);
     if (!result.success) {
@@ -50,8 +59,12 @@ export async function updateLeadNotes(id: string, formData: FormData): Promise<{
 }
 
 export async function createLead(formData: FormData): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const raw = Object.fromEntries(formData);
     const result = CreateLeadSchema.safeParse(raw);
     if (!result.success) {
@@ -78,8 +91,12 @@ export async function createLead(formData: FormData): Promise<{ error?: string }
 }
 
 export async function deleteLead(id: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     await db.delete(leads).where(eq(leads.id, id));
     revalidatePath('/relationships/leads');
     revalidatePath('/dashboard');
@@ -92,8 +109,12 @@ export async function deleteLead(id: string): Promise<{ error?: string }> {
 export async function convertLeadToClient(
   id: string,
 ): Promise<{ error?: string; clientId?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const lead = await db
       .select()
       .from(leads)

@@ -34,6 +34,7 @@ export const clients = pgTable(
   },
   (t) => [
     index('clients_name_idx').on(t.name),
+    index('clients_division_id_idx').on(t.divisionId),
     uniqueIndex('clients_email_unique_idx')
       .on(t.email)
       .where(sql`${t.email} IS NOT NULL`),
@@ -55,25 +56,32 @@ export const clientsRelations = relations(clients, ({ one, many }) => ({
   }),
 }));
 
-export const clientChangeRequests = pgTable('client_change_requests', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  clientId: uuid('client_id')
-    .notNull()
-    .references(() => clients.id, { onDelete: 'cascade' }),
-  proposedBusinessName: text('proposed_business_name'),
-  proposedVatNumber: text('proposed_vat_number'),
-  proposedRegistrationNumber: text('proposed_registration_number'),
-  proposedBillingEmail: text('proposed_billing_email'),
-  proposedBillingAddress: text('proposed_billing_address'),
-  status: text('status', { enum: ['pending', 'approved', 'rejected'] })
-    .default('pending')
-    .notNull(),
-  rejectionReason: text('rejection_reason'),
-  reviewedBy: text('reviewed_by').references(() => user.id, { onDelete: 'set null' }),
-  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }),
-});
+export const clientChangeRequests = pgTable(
+  'client_change_requests',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    proposedBusinessName: text('proposed_business_name'),
+    proposedVatNumber: text('proposed_vat_number'),
+    proposedRegistrationNumber: text('proposed_registration_number'),
+    proposedBillingEmail: text('proposed_billing_email'),
+    proposedBillingAddress: text('proposed_billing_address'),
+    status: text('status', { enum: ['pending', 'approved', 'rejected'] })
+      .default('pending')
+      .notNull(),
+    rejectionReason: text('rejection_reason'),
+    reviewedBy: text('reviewed_by').references(() => user.id, { onDelete: 'set null' }),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('client_change_requests_client_id_idx').on(t.clientId),
+    index('client_change_requests_reviewed_by_idx').on(t.reviewedBy),
+  ],
+);
 
 export const clientChangeRequestsRelations = relations(clientChangeRequests, ({ one }) => ({
   client: one(clients, {

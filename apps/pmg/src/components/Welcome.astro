@@ -6,7 +6,6 @@ import Services from './Services.astro';
 import About from './About.astro';
 import Flywheel from './Flywheel.astro';
 import Footer from './Footer.astro';
-import ContactModal from './ContactModal.astro';
 ---
 
 <div class="noise" aria-hidden="true"></div>
@@ -24,70 +23,14 @@ import ContactModal from './ContactModal.astro';
 
 <div class="page-container">
   <Header />
-  <Hero />
-  <Services />
-  <About />
-  <Flywheel />
+  <main>
+    <Hero />
+    <Services />
+    <About />
+    <Flywheel />
+  </main>
   <Footer />
 </div>
-
-<ContactModal />
-
-<script>
-  // Dynamic orchestrator to handle contact modal display and scroll-locking
-  const modal = document.querySelector('[data-contact-modal]') as HTMLDivElement;
-  const openButtons = document.querySelectorAll('[data-open-contact-modal]');
-  const closeButtons = document.querySelectorAll('[data-close-contact-modal]');
-
-  if (modal) {
-    const openModal = () => {
-      modal.style.display = 'flex';
-      document.body.style.overflow = 'hidden'; // prevent scrolling underneath
-    };
-
-    const closeModal = () => {
-      modal.style.display = 'none';
-      document.body.style.overflow = ''; // restore scrolling
-    };
-
-    openButtons.forEach((btn) => {
-      btn.addEventListener('click', openModal);
-    });
-
-    closeButtons.forEach((btn) => {
-      btn.addEventListener('click', closeModal);
-    });
-
-    // Close on click outside container
-    modal.addEventListener('click', (e) => {
-      if (e.target === modal) {
-        closeModal();
-      }
-    });
-
-    // Close on escape key
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && modal.style.display === 'flex') {
-        closeModal();
-      }
-    });
-  }
-
-  // Toggle .scrolled class on header dynamically on scroll
-  const header = document.querySelector('.site-header');
-  if (header) {
-    const handleScroll = () => {
-      if (window.scrollY > 20) {
-        header.classList.add('scrolled');
-      } else {
-        header.classList.remove('scrolled');
-      }
-    };
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    // Check initial scroll state
-    handleScroll();
-  }
-</script>
 
 <style is:global>
   *,
@@ -882,8 +825,8 @@ import ContactModal from './ContactModal.astro';
   /* Animation */
   @keyframes rise {
     from {
-      opacity: 0;
-      transform: translateY(30px);
+      opacity: 1;
+      transform: translateY(12px);
     }
     to {
       opacity: 1;

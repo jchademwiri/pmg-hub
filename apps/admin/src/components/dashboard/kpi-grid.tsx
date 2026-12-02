@@ -151,7 +151,7 @@ function KpiCard({
   return (
     <Card
       size="sm"
-      className={`rounded-xl border ${borderClass} bg-gradient-to-tr from-card to-card/75 backdrop-blur-md shadow-none hover:-translate-y-1 hover:shadow-md hover:shadow-primary/5 transition-all duration-300 group`}
+      className={`h-full rounded-xl border ${borderClass} bg-gradient-to-tr from-card to-card/75 backdrop-blur-md shadow-none hover:-translate-y-1 hover:shadow-md hover:shadow-primary/5 transition-all duration-300 group`}
     >
       <CardHeader className="pb-1">
         <CardDescription className="text-muted-foreground text-[10px] sm:text-xs font-medium tracking-wide uppercase group-hover:text-foreground/80 transition-colors duration-200">
@@ -252,7 +252,7 @@ export function KpiGrid({
           sparklineColor={summary.profitPool < 0 ? 'text-red-500' : 'text-teal-500'}
           textColorClass={summary.profitPool < 0 ? 'text-red-600' : 'text-emerald-600'}
         />
-        <div className={`col-span-1 ${showAll ? 'block' : 'hidden lg:block'}`}>
+        <div className={`col-span-1 h-full ${showAll ? 'block' : 'hidden lg:block'}`}>
           <KpiCard
             label="Operating Expenses"
             value={summary.expenses}
@@ -269,7 +269,7 @@ export function KpiGrid({
             textColorClass="text-red-600"
           />
         </div>
-        <div className={`col-span-1 ${showAll ? 'block' : 'hidden lg:block'}`}>
+        <div className={`col-span-1 h-full ${showAll ? 'block' : 'hidden lg:block'}`}>
           <KpiCard
             label="Cash Collected"
             value={cashCollected}

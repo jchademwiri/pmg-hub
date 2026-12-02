@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { seedSeasonalizedBudgetPlan, upsertMonthlyBudgetPlan } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 
 const SaveMonthlyBudgetSchema = z.object({
   fiscalYear: z.coerce.number().int().min(2024).max(2040),
@@ -26,8 +27,12 @@ const SaveMonthlyBudgetSchema = z.object({
 export async function saveMonthlyBudget(
   input: z.input<typeof SaveMonthlyBudgetSchema>,
 ): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const parsed = SaveMonthlyBudgetSchema.safeParse(input);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Invalid budget values.' };
@@ -60,8 +65,12 @@ export async function saveMonthlyBudget(
 }
 
 export async function seedFyBudgetAction(fiscalYear: number): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     if (!Number.isInteger(fiscalYear) || fiscalYear < 2024 || fiscalYear > 2040) {
       return { error: 'Invalid fiscal year.' };
     }

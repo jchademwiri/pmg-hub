@@ -63,4 +63,6 @@ export function generateCreditNoteNumber(
  */
 export const APP_VERSION = 'v1.64.0';
 export const APP_RELEASE_NAME = 'Release v1.64.0';
-export const CURRENT_APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || APP_VERSION;
+export const CURRENT_APP_VERSION =
+  (typeof process !== 'undefined' ? process.env?.NEXT_PUBLIC_APP_VERSION : undefined) ||
+  APP_VERSION;

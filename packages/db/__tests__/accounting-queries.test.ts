@@ -9,7 +9,7 @@ vi.mock('../src/client', () => ({
   },
 }));
 
-import { getTrialBalance, getProfitAndLoss } from '../src/queries/accounting';
+import { getTrialBalance, getProfitAndLoss, getBalanceSheet } from '../src/queries/accounting';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -133,20 +133,20 @@ describe('getTrialBalance', () => {
     const result = await getTrialBalance();
 
     expect(result).toHaveLength(3);
-    expect(result[0].accountCode).toBe('1010');
-    expect(result[0].totalDebits).toBe(20500);
-    expect(result[0].totalCredits).toBe(0);
-    expect(result[0].balance).toBe(20500);
+    expect(result[0]!.accountCode).toBe('1010');
+    expect(result[0]!.totalDebits).toBe(20500);
+    expect(result[0]!.totalCredits).toBe(0);
+    expect(result[0]!.balance).toBe(20500);
 
-    expect(result[1].accountCode).toBe('4010');
-    expect(result[1].totalDebits).toBe(0);
-    expect(result[1].totalCredits).toBe(35080);
-    expect(result[1].balance).toBe(-35080);
+    expect(result[1]!.accountCode).toBe('4010');
+    expect(result[1]!.totalDebits).toBe(0);
+    expect(result[1]!.totalCredits).toBe(35080);
+    expect(result[1]!.balance).toBe(-35080);
 
-    expect(result[2].accountCode).toBe('5010');
-    expect(result[2].totalDebits).toBe(2360);
-    expect(result[2].totalCredits).toBe(0);
-    expect(result[2].balance).toBe(2360);
+    expect(result[2]!.accountCode).toBe('5010');
+    expect(result[2]!.totalDebits).toBe(2360);
+    expect(result[2]!.totalCredits).toBe(0);
+    expect(result[2]!.balance).toBe(2360);
   });
 
   it('excludes void journal entries from totals', async () => {
@@ -234,8 +234,8 @@ describe('getTrialBalance', () => {
     const result = await getTrialBalance('2026-05');
 
     expect(result).toHaveLength(1);
-    expect(result[0].accountCode).toBe('4010');
-    expect(result[0].totalCredits).toBe(35080);
+    expect(result[0]!.accountCode).toBe('4010');
+    expect(result[0]!.totalCredits).toBe(35080);
   });
 
   it('accepts a divisionId filter and returns the scoped rows', async () => {
@@ -253,8 +253,8 @@ describe('getTrialBalance', () => {
     const result = await getTrialBalance(undefined, 'division-1');
 
     expect(result).toHaveLength(1);
-    expect(result[0].accountCode).toBe('1010');
-    expect(result[0].totalDebits).toBe(20500);
+    expect(result[0]!.accountCode).toBe('1010');
+    expect(result[0]!.totalDebits).toBe(20500);
   });
 
   it('accepts an explicit startDate/endDate range and returns mapped rows', async () => {
@@ -364,13 +364,13 @@ describe('getProfitAndLoss', () => {
     const result = await getProfitAndLoss();
 
     expect(result.revenue).toHaveLength(1);
-    expect(result.revenue[0].accountCode).toBe('4010');
-    expect(result.revenue[0].amount).toBe(35080);
+    expect(result.revenue[0]!.accountCode).toBe('4010');
+    expect(result.revenue[0]!.amount).toBe(35080);
     expect(result.totalRevenue).toBe(35080);
 
     expect(result.expenses).toHaveLength(1);
-    expect(result.expenses[0].accountCode).toBe('5010');
-    expect(result.expenses[0].amount).toBe(2360);
+    expect(result.expenses[0]!.accountCode).toBe('5010');
+    expect(result.expenses[0]!.amount).toBe(2360);
     expect(result.totalExpenses).toBe(2360);
 
     expect(result.netProfit).toBe(35080 - 2360);
@@ -401,7 +401,7 @@ describe('getProfitAndLoss', () => {
     const result = await getProfitAndLoss();
 
     expect(result.revenue).toHaveLength(1);
-    expect(result.revenue[0].amount).toBe(35080);
+    expect(result.revenue[0]!.amount).toBe(35080);
     expect(result.totalRevenue).toBe(35080);
     // Must NOT include void R20,500 → would be R55,580
     expect(result.totalRevenue).not.toBe(55580);
@@ -533,9 +533,9 @@ describe('getProfitAndLoss', () => {
     const result = await getProfitAndLoss();
 
     expect(result.revenue).toHaveLength(1);
-    expect(result.revenue[0].amount).toBe(35080);
+    expect(result.revenue[0]!.amount).toBe(35080);
     // Must not be R55,580 (posted + void)
-    expect(result.revenue[0].amount).not.toBe(55580);
+    expect(result.revenue[0]!.amount).not.toBe(55580);
     expect(result.totalRevenue).toBe(35080);
   });
 
@@ -582,16 +582,16 @@ describe('getProfitAndLoss', () => {
     const result = await getProfitAndLoss();
 
     expect(result.revenue).toHaveLength(1);
-    expect(result.revenue[0].amount).toBe(100000);
-    expect(result.revenue[0].divisions).toBeDefined();
-    expect(result.revenue[0].divisions).toHaveLength(2);
-    expect(result.revenue[0].divisions![0]).toEqual({
+    expect(result.revenue[0]!.amount).toBe(100000);
+    expect(result.revenue[0]!.divisions).toBeDefined();
+    expect(result.revenue[0]!.divisions).toHaveLength(2);
+    expect(result.revenue[0]!.divisions![0]).toEqual({
       divisionId: 'div-pmg',
       divisionName: 'Playhouse Media Group',
       amount: 70000,
       percentage: 70,
     });
-    expect(result.revenue[0].divisions![1]).toEqual({
+    expect(result.revenue[0]!.divisions![1]).toEqual({
       divisionId: 'div-tes',
       divisionName: 'TenderEdge Solutions',
       amount: 30000,
@@ -630,5 +630,94 @@ describe('CORE_CHART_ACCOUNTS — (Pty) Ltd, SARS & PPE coverage', () => {
     // Must never overwrite existing live codes 1200 (Client Deposits) or 4020 (PMG Share Revenue)
     expect(codes.has('1200')).toBe(false);
     expect(codes.has('4020')).toBe(false);
+  });
+});
+
+describe('getBalanceSheet — cumulative point-in-time balance equation', () => {
+  it('computes cumulative Assets = Liabilities + Equity + Net Income', async () => {
+    const rows = [
+      {
+        accountId: 'a1',
+        accountCode: '1010',
+        accountName: 'Main Cheque',
+        accountType: 'asset',
+        totalDebits: '11500.00',
+        totalCredits: '0',
+      },
+      {
+        accountId: 'l1',
+        accountCode: '2150',
+        accountName: 'VAT Output',
+        accountType: 'liability',
+        totalDebits: '0',
+        totalCredits: '1500.00',
+      },
+      {
+        accountId: 'r1',
+        accountCode: '4010',
+        accountName: 'Sales Revenue',
+        accountType: 'revenue',
+        totalDebits: '0',
+        totalCredits: '10000.00',
+      },
+      {
+        accountId: 'e1',
+        accountCode: '5010',
+        accountName: 'Hosting Expense',
+        accountType: 'expense',
+        totalDebits: '2000.00',
+        totalCredits: '0',
+      },
+      {
+        accountId: 'a2',
+        accountCode: '1020',
+        accountName: 'Bank After Expense',
+        accountType: 'asset',
+        totalDebits: '0',
+        totalCredits: '2000.00',
+      },
+    ];
+
+    mockSelect.mockReturnValueOnce(
+      mockSubqueryChain({
+        accountId: 'mock_account_id',
+        totalDebits: 'mock_total_debits',
+        totalCredits: 'mock_total_credits',
+      }),
+    );
+    mockSelect.mockReturnValue(mockMainQueryChain(rows));
+
+    const bs = await getBalanceSheet('2026-04');
+
+    expect(bs.totalAssets).toBe(9500);
+    expect(bs.totalLiabilities).toBe(1500);
+    expect(bs.netIncome).toBe(8000);
+    expect(bs.totalEquity).toBe(8000);
+    expect(bs.totalLiabilitiesAndEquity).toBe(9500);
+    expect(bs.totalAssets).toBe(bs.totalLiabilitiesAndEquity);
+  });
+});
+
+describe('reopenPeriod — locked-period guard', () => {
+  it('throws when attempting to reopen a permanently locked accounting period', async () => {
+    const { reopenPeriod } = await import('../src/queries/accounting');
+    const mockTx = {
+      update: vi.fn(() => ({
+        set: vi.fn(() => ({
+          where: vi.fn(() => ({
+            returning: vi.fn().mockResolvedValue([]),
+          })),
+        })),
+      })),
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn().mockResolvedValue([{ status: 'locked' }]),
+          })),
+        })),
+      })),
+    };
+
+    await expect(reopenPeriod('2026-03', mockTx)).rejects.toThrow('permanently locked');
   });
 });

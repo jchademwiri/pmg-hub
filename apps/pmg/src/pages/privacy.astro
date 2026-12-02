@@ -1,0 +1,77 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Header from '../components/Header.astro';
+import Footer from '../components/Footer.astro';
+
+export const prerender = true;
+---
+
+<Layout
+  title="Privacy Policy | Playhouse Media Group"
+  description="Read the Privacy Policy for Playhouse Media Group (Pty) Ltd in accordance with South Africa's Protection of Personal Information Act (POPIA)."
+>
+  <div class="min-h-screen bg-[#0d1b2a] text-[#f4f4f2]">
+    <Header />
+    <main class="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 pt-28 pb-20">
+      <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight mb-3">Privacy Policy</h1>
+      <p class="text-sm text-slate-400 mb-10">Effective date: 1 December 2026</p>
+
+      <div class="space-y-6 text-slate-300 leading-relaxed text-sm sm:text-base">
+        <p>
+          Playhouse Media Group (Pty) Ltd (&ldquo;PMG&rdquo;, registered in South Africa), operating
+          Tender Edge Solutions and Apex Web Solutions, is committed to safeguarding personal
+          information in accordance with the Protection of Personal Information Act, 4 of 2013
+          (&ldquo;POPIA&rdquo;).
+        </p>
+
+        <h2 class="text-xl font-bold text-white pt-2">1. Information We Collect</h2>
+        <p>
+          We collect personal details voluntarily submitted through our contact, consultation, or
+          client onboarding forms, including your name, business name, registration details, email
+          address, telephone number, and enquiry details.
+        </p>
+
+        <h2 class="text-xl font-bold text-white pt-2">2. Purpose &amp; Lawful Processing</h2>
+        <p>Your information is processed solely for legitimate business purposes, namely:</p>
+        <ul class="list-disc pl-6 space-y-1.5">
+          <li>Responding to enquiries and onboarding new clients across PMG divisions</li>
+          <li>Managing billing, invoicing, statutory compliance, and portal access</li>
+          <li>Defending our websites against spam and abuse via Cloudflare Turnstile</li>
+        </ul>
+
+        <h2 class="text-xl font-bold text-white pt-2">3. Operators, Retention &amp; Security</h2>
+        <p>
+          Data is stored and transmitted securely via vetted infrastructure operators (Vercel, Neon
+          PostgreSQL, Resend, and Cloudflare) and retained only as long as required to deliver our
+          services or comply with South African statutory obligations.
+        </p>
+
+        <h2 class="text-xl font-bold text-white pt-2">4. Your Rights Under POPIA</h2>
+        <ul class="list-disc pl-6 space-y-1.5">
+          <li>Request confirmation and access to personal information we hold about you</li>
+          <li>Request correction, updating, or deletion of inaccurate or outdated records</li>
+          <li>Object to processing or withdraw consent where applicable</li>
+          <li>
+            Submit a complaint to the Information Regulator of South Africa (
+            <a
+              href="https://inforegulator.org.za/"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-orange-400 hover:underline">inforegulator.org.za</a
+            >)
+          </li>
+        </ul>
+
+        <h2 class="text-xl font-bold text-white pt-2">5. Information Officer Contact</h2>
+        <p>
+          To exercise any right under POPIA or ask questions about this Privacy Policy, email our
+          Information Officer at{' '}
+          <a href="mailto:info@playhousemedia.co.za" class="text-orange-400 hover:underline">
+            info@playhousemedia.co.za
+          </a>.
+        </p>
+      </div>
+    </main>
+    <Footer />
+  </div>
+</Layout>

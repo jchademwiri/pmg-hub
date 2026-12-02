@@ -46,7 +46,7 @@ describe('GET /api/download', () => {
   });
 
   it('returns 400 when form slug parameter is missing', async () => {
-    const request = new Request('https://www.tenderedgesolutions.co.za/api/download?format=json');
+    const request = new Request('https://tenderedgesolutions.co.za/api/download?format=json');
     const response = await GET({ request } as any);
     expect(response.status).toBe(400);
 
@@ -56,7 +56,7 @@ describe('GET /api/download', () => {
   });
 
   it('redirects direct browser error to /templates when form parameter is missing', async () => {
-    const request = new Request('https://www.tenderedgesolutions.co.za/api/download');
+    const request = new Request('https://tenderedgesolutions.co.za/api/download');
     const response = await GET({ request } as any);
     expect(response.status).toBe(302);
     expect(response.headers.get('Location')).toBe('/templates?error=MISSING_PARAM');
@@ -64,7 +64,7 @@ describe('GET /api/download', () => {
 
   it('returns static fallback URL when R2 is unconfigured (JSON request)', async () => {
     const request = new Request(
-      'https://www.tenderedgesolutions.co.za/api/download?form=sbd-4&format=json',
+      'https://tenderedgesolutions.co.za/api/download?form=sbd-4&format=json',
     );
     const response = await GET({ request } as any);
     expect(response.status).toBe(200);
@@ -77,7 +77,7 @@ describe('GET /api/download', () => {
   });
 
   it('redirects 302 to static fallback document on direct browser navigation', async () => {
-    const request = new Request('https://www.tenderedgesolutions.co.za/api/download?form=sbd-6-1');
+    const request = new Request('https://tenderedgesolutions.co.za/api/download?form=sbd-6-1');
     const response = await GET({ request } as any);
     expect(response.status).toBe(302);
     expect(response.headers.get('Location')).toBe('/documents/sbd-6-1.pdf');
@@ -85,7 +85,7 @@ describe('GET /api/download', () => {
 
   it('returns 404 for an unknown or unpublished template slug', async () => {
     const request = new Request(
-      'https://www.tenderedgesolutions.co.za/api/download?form=unknown-doc&format=json',
+      'https://tenderedgesolutions.co.za/api/download?form=unknown-doc&format=json',
     );
     const response = await GET({ request } as any);
     expect(response.status).toBe(404);
@@ -113,7 +113,7 @@ describe('GET /api/download', () => {
     ]);
 
     const request = new Request(
-      'https://www.tenderedgesolutions.co.za/api/download?form=b-bbee-eme-sworn-affidavit&format=json',
+      'https://tenderedgesolutions.co.za/api/download?form=b-bbee-eme-sworn-affidavit&format=json',
     );
     const response = await GET({ request } as any);
     expect(response.status).toBe(200);

@@ -10,7 +10,7 @@ export const snapshots = pgTable(
     expenses: numeric('expenses', { precision: 12, scale: 2 }).notNull(),
     pmgShare: numeric('pmg_share', { precision: 12, scale: 2 }).notNull().default('0.00'),
     profitPool: numeric('profit_pool', { precision: 12, scale: 2 }).notNull(),
-    createdBy: uuid('created_by'),
+    createdBy: text('created_by'),
     status: text('status').notNull().default('locked'),
     notes: text('notes'),
     closedAt: timestamp('closed_at', { withTimezone: true }).defaultNow().notNull(),

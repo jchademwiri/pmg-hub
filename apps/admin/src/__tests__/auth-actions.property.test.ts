@@ -197,6 +197,7 @@ const nonSuperAdminRoles = ['admin', 'viewer'] as const;
 beforeEach(() => {
   vi.clearAllMocks();
   process.env.BETTER_AUTH_URL = 'http://localhost:3000';
+  process.env.PMG_RESEND_API_KEY = 're_test_key';
   // Default: no-op DB operations
   mockDbInsert.mockResolvedValue(undefined);
   mockDbSelect.mockResolvedValue([]);

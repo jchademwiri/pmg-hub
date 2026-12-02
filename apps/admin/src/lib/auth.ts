@@ -17,18 +17,25 @@ import { ROLE_HIERARCHY, type Role } from './roles';
 
 // ── Better Auth config ────────────────────────────────────────────────────────
 
+const DEV_TRUSTED_ORIGINS =
+  process.env.NODE_ENV !== 'production'
+    ? [
+        'http://localhost:3000',
+        'http://localhost:3001',
+        'http://127.0.0.1:3000',
+        'http://127.0.0.1:3001',
+        'http://192.168.0.190:3000',
+        'http://192.168.0.190:3001',
+      ]
+    : [];
+
 export const auth = betterAuth({
   secret: process.env.BETTER_AUTH_SECRET,
   baseURL: process.env.BETTER_AUTH_URL,
   trustedOrigins: [
     ...(process.env.BETTER_AUTH_URL ? [process.env.BETTER_AUTH_URL] : []),
     'https://admin.playhousemedia.co.za',
-    'http://localhost:3000',
-    'http://localhost:3001',
-    'http://127.0.0.1:3000',
-    'http://127.0.0.1:3001',
-    'http://192.168.0.190:3000',
-    'http://192.168.0.190:3001',
+    ...DEV_TRUSTED_ORIGINS,
   ],
   database: drizzleAdapter(getDb(), { provider: 'pg' }),
 
@@ -44,8 +51,13 @@ export const auth = betterAuth({
           console.log(`\n🔗 [DEV AUTH] Magic Link for ${email}:\n${url}\n`);
         }
         try {
+          const apiKey = process.env.PMG_RESEND_API_KEY?.trim();
+          if (!apiKey) {
+            throw new APIError('INTERNAL_SERVER_ERROR', { message: 'Email service unavailable' });
+          }
+
           const emailClient = createEmailClient({
-            apiKey: process.env.PMG_RESEND_API_KEY!,
+            apiKey,
             from: `PMG Admin <${DEFAULT_EMAIL_FROM}>`,
             adminEmail: DEFAULT_EMAIL_FROM,
           });
@@ -100,12 +112,16 @@ export const auth = betterAuth({
         throw new APIError('FORBIDDEN', { message: 'Not invited' });
       }
 
-      const existingUser = await ctx.context.adapter.findOne({
+      const existingUser = (await ctx.context.adapter.findOne({
         model: 'user',
         where: [{ field: 'email', value: email }],
-      });
+      })) as { isActive?: boolean } | null;
 
-      if (!existingUser) {
+      if (existingUser) {
+        if (existingUser.isActive === false) {
+          throw new APIError('FORBIDDEN', { message: 'Account is inactive' });
+        }
+      } else {
         const db = getDb();
         const [invitation] = await db
           .select()
@@ -160,7 +176,9 @@ export type Session = typeof auth.$Infer.Session;
  */
 export const getSessionOrRedirect = cache(async () => {
   const session = await auth.api.getSession({ headers: await headers() });
-  if (!session) redirect('/login');
+  if (!session || (session.user as { isActive?: boolean }).isActive === false) {
+    redirect('/login');
+  }
   return session;
 });
 
@@ -168,7 +186,21 @@ export const getSessionOrRedirect = cache(async () => {
  * Returns true if the session user's role meets or exceeds the required role.
  */
 export function requireRole(session: Session, role: Role): boolean {
+  if ((session.user as { isActive?: boolean }).isActive === false) {
+    return false;
+  }
   const userRole = (session.user as { role?: string }).role as Role | undefined;
   const userLevel = ROLE_HIERARCHY[userRole ?? 'viewer'] ?? 1;
   return userLevel >= ROLE_HIERARCHY[role];
+}
+
+/**
+ * Verifies an active authenticated session and enforces minimum role.
+ */
+export async function requireAdminSession(role: Role = 'admin'): Promise<Session> {
+  const session = await getSessionOrRedirect();
+  if (!requireRole(session, role)) {
+    throw new Error(`Unauthorized: ${role} role required.`);
+  }
+  return session;
 }

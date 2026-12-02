@@ -10,6 +10,7 @@ import {
   type BankAccountCode,
 } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 import { getSASTToday } from '@/lib/format';
 import {
   postMonthlyTaxProvisionEntry,
@@ -42,8 +43,12 @@ const PolicySchema = z.object({
 export async function saveDividendPolicy(
   input: z.input<typeof PolicySchema>,
 ): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const parsed = PolicySchema.safeParse(input);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Invalid policy settings.' };
@@ -74,8 +79,12 @@ const RecordDistributionSchema = z.object({
 export async function recordQuarterlyDistribution(
   input: z.input<typeof RecordDistributionSchema>,
 ): Promise<{ error?: string; entryId?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const parsed = RecordDistributionSchema.safeParse(input);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Invalid distribution details.' };
@@ -162,8 +171,12 @@ const TaxProvisionSchema = z.object({
 export async function postTaxProvision(
   input: z.input<typeof TaxProvisionSchema>,
 ): Promise<{ error?: string; entryId?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const parsed = TaxProvisionSchema.safeParse(input);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Invalid tax provision.' };
@@ -193,8 +206,12 @@ const VoidDistributionSchema = z.object({
 export async function voidQuarterlyDistribution(
   input: z.input<typeof VoidDistributionSchema>,
 ): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const parsed = VoidDistributionSchema.safeParse(input);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Invalid payout ID.' };

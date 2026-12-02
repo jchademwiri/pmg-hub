@@ -42,11 +42,11 @@ export const server = {
       bridgeDatabaseEnv(env);
 
       const brand = resolveBrandEmailConfig('tes', env);
-      const db = getDb();
       let dbSaved = false;
       let isUpdate = false;
 
       try {
+        const db = getDb();
         const [tesDivision] = await db
           .select({ id: divisions.id })
           .from(divisions)
@@ -187,10 +187,10 @@ export const server = {
       bridgeDatabaseEnv(env);
 
       const brand = resolveBrandEmailConfig('tes', env);
-      const db = getDb();
       let dbSaved = false;
 
       try {
+        const db = getDb();
         const [tesDivision] = await db
           .select({ id: divisions.id })
           .from(divisions)

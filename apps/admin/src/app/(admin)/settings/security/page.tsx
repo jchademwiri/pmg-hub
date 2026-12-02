@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
-import { Shield, KeyRound, Lock, History, LogIn, Laptop } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Field, FieldLabel } from '@/components/ui/field';
+import { redirect } from 'next/navigation';
+import { Shield, History, LogIn, Laptop } from 'lucide-react';
+import { getSessionOrRedirect, requireRole } from '@/lib/auth';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { SettingsPageHeader } from '@/components/settings/settings-page-header';
@@ -17,6 +17,11 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Security Settings' };
 
 export default async function SecuritySettingsPage() {
+  const session = await getSessionOrRedirect();
+  if (!requireRole(session, 'super_admin')) {
+    redirect('/dashboard');
+  }
+
   const [systemAuditLogs, signInLogs, sessions] = await Promise.all([
     getPaginatedSystemAuditLogs({ page: 1, pageSize: 5 }),
     getPaginatedSignInLogs({ page: 1, pageSize: 5 }),
@@ -45,10 +50,6 @@ export default async function SecuritySettingsPage() {
             <History className="h-4 w-4" />
             Audit Log
           </TabsTrigger>
-          <TabsTrigger value="password" className="flex items-center gap-2">
-            <Lock className="h-4 w-4" />
-            Password
-          </TabsTrigger>
           <TabsTrigger value="signin-log" className="flex items-center gap-2">
             <LogIn className="h-4 w-4" />
             Sign-In Log
@@ -67,41 +68,6 @@ export default async function SecuritySettingsPage() {
             title="Audit Log"
             description="Recent actions taken in the system."
           />
-        </TabsContent>
-
-        {/* Password Tab */}
-        <TabsContent value="password" className="mt-4">
-          <SettingsSection
-            title="Password"
-            description="Update your account password (Password management coming soon)."
-          >
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field className="sm:col-span-2">
-                <FieldLabel>Current Password</FieldLabel>
-                <div className="h-9 rounded-md border border-input bg-muted/40 px-3 flex items-center text-sm text-muted-foreground">
-                  ••••••••
-                </div>
-              </Field>
-              <Field>
-                <FieldLabel>New Password</FieldLabel>
-                <div className="h-9 rounded-md border border-input bg-muted/40 px-3 flex items-center text-sm text-muted-foreground">
-                  -
-                </div>
-              </Field>
-              <Field>
-                <FieldLabel>Confirm New Password</FieldLabel>
-                <div className="h-9 rounded-md border border-input bg-muted/40 px-3 flex items-center text-sm text-muted-foreground">
-                  -
-                </div>
-              </Field>
-            </div>
-            <div className="flex justify-end">
-              <Button variant="outline" size="sm" disabled title="Coming soon">
-                <KeyRound data-icon="inline-start" />
-                Update Password
-              </Button>
-            </div>
-          </SettingsSection>
         </TabsContent>
 
         {/* Sign-In Log Tab */}

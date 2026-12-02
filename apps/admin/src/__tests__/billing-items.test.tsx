@@ -44,7 +44,9 @@ vi.mock('@pmg/db', () => ({
 import { getAllItems } from '@pmg/db';
 
 vi.mock('@/lib/auth', () => ({
-  getSessionOrRedirect: vi.fn().mockResolvedValue({ user: { id: 'user-1' } }),
+  getSessionOrRedirect: vi
+    .fn()
+    .mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } }),
 }));
 
 import { getSessionOrRedirect } from '@/lib/auth';
@@ -97,7 +99,9 @@ import { ItemEditClient } from '@/app/(admin)/billing/items/[id]/item-edit-clien
 describe('Billing Items Module', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(getSessionOrRedirect).mockResolvedValue({ user: { id: 'user-1' } } as any);
+    vi.mocked(getSessionOrRedirect).mockResolvedValue({
+      user: { id: 'user-1', role: 'admin', isActive: true },
+    } as any);
   });
 
   describe('Server Actions', () => {

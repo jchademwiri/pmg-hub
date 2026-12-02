@@ -799,7 +799,7 @@ export async function getInvoiceMonthlySummaries(
       month: sql<string>`TO_CHAR(${invoices.invoiceDate}, 'YYYY-MM')`,
       count: sql<number>`count(*)::int`,
       total: sql<number>`COALESCE(SUM(${invoices.total}), 0)::numeric`,
-      outstanding: sql<number>`COALESCE(SUM(CASE WHEN ${invoices.status} IN ('issued', 'overdue', 'partially_paid') THEN ${invoices.total} - COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE invoice_id = invoices.id), 0) - COALESCE((SELECT SUM(amount) FROM credit_applications WHERE invoice_id = invoices.id), 0) ELSE 0 END), 0)::numeric`,
+      outstanding: sql<number>`COALESCE(SUM(CASE WHEN ${invoices.status} IN ('issued', 'overdue', 'partially_paid') THEN GREATEST(0, ${invoices.total} - COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE invoice_id = invoices.id), 0) - COALESCE((SELECT SUM(amount) FROM credit_applications WHERE invoice_id = invoices.id), 0) - COALESCE(${invoices.writeOffAmount}, 0)) ELSE 0 END), 0)::numeric`,
       paid: sql<number>`COALESCE(SUM(
         CASE
           WHEN ${invoices.status} = 'paid' THEN ${invoices.total}
@@ -1176,7 +1176,10 @@ export async function getClientStatement(
   }
 
   const globalInvoicedRes = await db
-    .select({ total: sql<number>`COALESCE(SUM(${invoices.total}), 0)::numeric` })
+    .select({
+      total: sql<number>`COALESCE(SUM(${invoices.total}), 0)::numeric`,
+      writtenOff: sql<number>`COALESCE(SUM(${invoices.writeOffAmount}), 0)::numeric`,
+    })
     .from(invoices)
     .where(and(...globalInvoiceConditions));
 
@@ -1193,9 +1196,10 @@ export async function getClientStatement(
   ]);
 
   const globalInvoiced = Number(globalInvoicedRes[0]?.total ?? 0);
+  const globalWrittenOff = Number(globalInvoicedRes[0]?.writtenOff ?? 0);
   const globalPaid = Number(globalPaidRes[0]?.total ?? 0);
   const globalCreditApplied = Number(globalCreditAppliedRes[0]?.total ?? 0);
-  const totalOutstanding = globalInvoiced - globalPaid - globalCreditApplied;
+  const totalOutstanding = globalInvoiced - globalPaid - globalCreditApplied - globalWrittenOff;
 
   // Compute opening balance (balance prior to the statement period)
   let openingBalance = 0;

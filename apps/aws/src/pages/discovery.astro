@@ -7,21 +7,11 @@ import Layout from "@/layouts/Layout.astro";
   description="Help us prepare for our first meeting by sharing your current standing."
   robots="noindex, follow"
 >
-  <div
-    class="relative flex min-h-screen items-center justify-center overflow-hidden p-4 py-12"
-  >
+  <main class="relative flex min-h-screen items-center justify-center overflow-hidden p-4 py-12">
     <!-- Background Blobs -->
-    <div
-      class="pointer-events-none absolute top-0 left-1/2 -z-10 h-full w-full -translate-x-1/2 opacity-20"
-    >
-      <div
-        class="bg-primary absolute top-[-10%] left-[-10%] h-[50%] w-[50%] rounded-full blur-[120px]"
-      >
-      </div>
-      <div
-        class="bg-secondary absolute right-[-10%] bottom-[-10%] h-[40%] w-[40%] rounded-full blur-[120px]"
-      >
-      </div>
+    <div class="pointer-events-none absolute top-0 left-1/2 -z-10 h-full w-full -translate-x-1/2 opacity-20">
+      <div class="bg-primary absolute top-[-10%] left-[-10%] h-[50%] w-[50%] rounded-full blur-[120px]"></div>
+      <div class="bg-secondary absolute right-[-10%] bottom-[-10%] h-[40%] w-[40%] rounded-full blur-[120px]"></div>
     </div>
 
     <div class="w-full max-w-3xl">
@@ -35,12 +25,8 @@ import Layout from "@/layouts/Layout.astro";
         </p>
       </div>
 
-      <div
-        class="bg-card/70 border-border relative rounded-[2.5rem] border p-8 shadow-2xl backdrop-blur-xl md:p-10"
-      >
-        <div
-          class="bg-primary text-primary-foreground absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full px-6 py-1.5 text-[10px] font-bold tracking-widest whitespace-nowrap uppercase shadow-lg"
-        >
+      <div class="bg-card/70 border-border relative rounded-[2.5rem] border p-8 shadow-2xl backdrop-blur-xl md:p-10">
+        <div class="bg-primary text-primary-foreground absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full px-6 py-1.5 text-[10px] font-bold tracking-widest whitespace-nowrap uppercase shadow-lg">
           Consultation Prep (60 Seconds)
         </div>
 
@@ -54,88 +40,81 @@ import Layout from "@/layouts/Layout.astro";
               autocomplete="off"
             />
           </div>
+          <input
+            type="hidden"
+            name="_loadedAt"
+            id="discovery-loaded-at"
+            value=""
+          />
           <!-- 01: Identity -->
           <section class="space-y-4">
-            <label
-              class="text-muted-foreground flex items-center gap-2 text-xs font-bold tracking-widest uppercase"
-            >
-              <span
-                class="bg-primary text-primary-foreground flex h-5 w-5 items-center justify-center rounded-full text-[10px]"
-                >01</span
-              >
+            <label class="text-muted-foreground flex items-center gap-2 text-xs font-bold tracking-widest uppercase">
+              <span class="bg-primary text-primary-foreground flex h-5 w-5 items-center justify-center rounded-full text-[10px]">
+                01
+              </span>
               Identity
             </label>
-            <input
-              type="text"
-              name="companyName"
-              required
-              placeholder="Your Business or Project Name"
-              class="bg-background/50 border-input focus:border-primary focus:ring-primary/10 text-foreground placeholder:text-muted-foreground/50 h-14 w-full rounded-2xl border px-5 text-lg transition-all outline-none focus:ring-4"
-            />
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <input
+                type="text"
+                name="companyName"
+                required
+                placeholder="Your Business or Project Name"
+                class="bg-background/50 border-input focus:border-primary focus:ring-primary/10 text-foreground placeholder:text-muted-foreground/50 h-14 w-full rounded-2xl border px-5 text-lg transition-all outline-none focus:ring-4"
+              />
+              <input
+                type="email"
+                name="email"
+                required
+                placeholder="Your Work Email Address"
+                class="bg-background/50 border-input focus:border-primary focus:ring-primary/10 text-foreground placeholder:text-muted-foreground/50 h-14 w-full rounded-2xl border px-5 text-lg transition-all outline-none focus:ring-4"
+              />
+            </div>
           </section>
 
           <!-- 02: Requirements -->
           <section class="space-y-4">
-            <label
-              class="text-muted-foreground flex items-center gap-2 text-xs font-bold tracking-widest uppercase"
-            >
-              <span
-                class="bg-primary text-primary-foreground flex h-5 w-5 items-center justify-center rounded-full text-[10px]"
-                >02</span
-              >
+            <label class="text-muted-foreground flex items-center gap-2 text-xs font-bold tracking-widest uppercase">
+              <span class="bg-primary text-primary-foreground flex h-5 w-5 items-center justify-center rounded-full text-[10px]">
+                02
+              </span>
               What do you need?
             </label>
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <label
-                class="group border-input hover:border-primary/50 hover:bg-primary/5 relative flex cursor-pointer flex-col rounded-2xl border p-5 transition-all"
-              >
+              <label class="group border-input hover:border-primary/50 hover:bg-primary/5 relative flex cursor-pointer flex-col rounded-2xl border p-5 transition-all">
                 <input
                   type="radio"
                   name="needs"
+                  value="New Website"
                   class="peer sr-only"
                   required
                 />
-                <span
-                  class="peer-checked:text-primary text-base font-bold transition-colors"
-                  >New Website</span
-                >
-                <span
-                  class="text-muted-foreground mt-1 text-[10px] font-bold tracking-tighter uppercase"
-                  >Includes Business Emails</span
-                >
-                <div
-                  class="border-input peer-checked:border-primary peer-checked:bg-primary absolute top-4 right-4 flex h-5 w-5 items-center justify-center rounded-full border-2 transition-all"
-                >
-                  <div
-                    class="bg-background h-2 w-2 rounded-full opacity-0 peer-checked:opacity-100"
-                  >
-                  </div>
+                <span class="peer-checked:text-primary text-base font-bold transition-colors">
+                  New Website
+                </span>
+                <span class="text-muted-foreground mt-1 text-[10px] font-bold tracking-tighter uppercase">
+                  Includes Business Emails
+                </span>
+                <div class="border-input peer-checked:border-primary peer-checked:bg-primary absolute top-4 right-4 flex h-5 w-5 items-center justify-center rounded-full border-2 transition-all">
+                  <div class="bg-background h-2 w-2 rounded-full opacity-0 peer-checked:opacity-100"></div>
                 </div>
               </label>
-              <label
-                class="group border-input hover:border-primary/50 hover:bg-primary/5 relative flex cursor-pointer flex-col rounded-2xl border p-5 transition-all"
-              >
+              <label class="group border-input hover:border-primary/50 hover:bg-primary/5 relative flex cursor-pointer flex-col rounded-2xl border p-5 transition-all">
                 <input
                   type="radio"
                   name="needs"
+                  value="Email Only"
                   class="peer sr-only"
                   required
                 />
-                <span
-                  class="peer-checked:text-primary text-base font-bold transition-colors"
-                  >Email Only</span
-                >
-                <span
-                  class="text-muted-foreground mt-1 text-[10px] font-bold tracking-tighter uppercase"
-                  >Professional @company setup</span
-                >
-                <div
-                  class="border-input peer-checked:border-primary peer-checked:bg-primary absolute top-4 right-4 flex h-5 w-5 items-center justify-center rounded-full border-2 transition-all"
-                >
-                  <div
-                    class="bg-background h-2 w-2 rounded-full opacity-0 peer-checked:opacity-100"
-                  >
-                  </div>
+                <span class="peer-checked:text-primary text-base font-bold transition-colors">
+                  Email Only
+                </span>
+                <span class="text-muted-foreground mt-1 text-[10px] font-bold tracking-tighter uppercase">
+                  Professional @company setup
+                </span>
+                <div class="border-input peer-checked:border-primary peer-checked:bg-primary absolute top-4 right-4 flex h-5 w-5 items-center justify-center rounded-full border-2 transition-all">
+                  <div class="bg-background h-2 w-2 rounded-full opacity-0 peer-checked:opacity-100"></div>
                 </div>
               </label>
             </div>
@@ -145,86 +124,92 @@ import Layout from "@/layouts/Layout.astro";
           <section class="grid grid-cols-1 gap-8 md:grid-cols-2">
             <!-- Domain -->
             <div class="space-y-4">
-              <label
-                class="text-muted-foreground flex items-center gap-2 text-[10px] font-bold tracking-widest uppercase"
-              >
-                <span
-                  class="bg-primary text-primary-foreground flex h-5 w-5 items-center justify-center rounded-full text-[10px]"
-                  >03</span
-                >
+              <label class="text-muted-foreground flex items-center gap-2 text-[10px] font-bold tracking-widest uppercase">
+                <span class="bg-primary text-primary-foreground flex h-5 w-5 items-center justify-center rounded-full text-[10px]">
+                  03
+                </span>
                 Current Domain?
               </label>
-              <div
-                class="bg-background/50 border-input flex gap-2 rounded-xl border p-1"
-              >
+              <div class="bg-background/50 border-input flex gap-2 rounded-xl border p-1">
                 <label class="flex-1">
                   <input
                     type="radio"
                     name="domain"
+                    value="Yes"
                     class="peer sr-only"
                     checked
                   />
-                  <span
-                    class="peer-checked:bg-primary peer-checked:text-primary-foreground text-muted-foreground flex cursor-pointer items-center justify-center rounded-lg py-2 text-xs font-bold transition-all"
-                    >Yes</span
-                  >
+                  <span class="peer-checked:bg-primary peer-checked:text-primary-foreground text-muted-foreground flex cursor-pointer items-center justify-center rounded-lg py-2 text-xs font-bold transition-all">
+                    Yes
+                  </span>
                 </label>
                 <label class="flex-1">
-                  <input type="radio" name="domain" class="peer sr-only" />
-                  <span
-                    class="peer-checked:bg-primary peer-checked:text-primary-foreground text-muted-foreground flex cursor-pointer items-center justify-center rounded-lg py-2 text-xs font-bold transition-all"
-                    >No</span
-                  >
+                  <input
+                    type="radio"
+                    name="domain"
+                    value="No"
+                    class="peer sr-only"
+                  />
+                  <span class="peer-checked:bg-primary peer-checked:text-primary-foreground text-muted-foreground flex cursor-pointer items-center justify-center rounded-lg py-2 text-xs font-bold transition-all">
+                    No
+                  </span>
                 </label>
                 <label class="flex-1">
-                  <input type="radio" name="domain" class="peer sr-only" />
-                  <span
-                    class="peer-checked:bg-primary peer-checked:text-primary-foreground text-muted-foreground flex cursor-pointer items-center justify-center rounded-lg py-2 text-center text-xs font-bold transition-all"
-                    >I need help</span
-                  >
+                  <input
+                    type="radio"
+                    name="domain"
+                    value="I need help"
+                    class="peer sr-only"
+                  />
+                  <span class="peer-checked:bg-primary peer-checked:text-primary-foreground text-muted-foreground flex cursor-pointer items-center justify-center rounded-lg py-2 text-center text-xs font-bold transition-all">
+                    I need help
+                  </span>
                 </label>
               </div>
             </div>
 
             <!-- Profile -->
             <div class="space-y-4">
-              <label
-                class="text-muted-foreground flex items-center gap-2 text-[10px] font-bold tracking-widest uppercase"
-              >
-                <span
-                  class="bg-primary text-primary-foreground flex h-5 w-5 items-center justify-center rounded-full text-[10px]"
-                  >04</span
-                >
+              <label class="text-muted-foreground flex items-center gap-2 text-[10px] font-bold tracking-widest uppercase">
+                <span class="bg-primary text-primary-foreground flex h-5 w-5 items-center justify-center rounded-full text-[10px]">
+                  04
+                </span>
                 Company Profile?
               </label>
-              <div
-                class="bg-background/50 border-input flex gap-2 rounded-xl border p-1"
-              >
+              <div class="bg-background/50 border-input flex gap-2 rounded-xl border p-1">
                 <label class="flex-1">
                   <input
                     type="radio"
                     name="profile"
+                    value="Ready"
                     class="peer sr-only"
                     checked
                   />
-                  <span
-                    class="peer-checked:bg-primary peer-checked:text-primary-foreground text-muted-foreground flex cursor-pointer items-center justify-center rounded-lg py-2 text-xs font-bold transition-all"
-                    >Ready</span
-                  >
+                  <span class="peer-checked:bg-primary peer-checked:text-primary-foreground text-muted-foreground flex cursor-pointer items-center justify-center rounded-lg py-2 text-xs font-bold transition-all">
+                    Ready
+                  </span>
                 </label>
                 <label class="flex-1">
-                  <input type="radio" name="profile" class="peer sr-only" />
-                  <span
-                    class="peer-checked:bg-primary peer-checked:text-primary-foreground text-muted-foreground flex cursor-pointer items-center justify-center rounded-lg py-2 text-xs font-bold transition-all"
-                    >In Progress</span
-                  >
+                  <input
+                    type="radio"
+                    name="profile"
+                    value="In Progress"
+                    class="peer sr-only"
+                  />
+                  <span class="peer-checked:bg-primary peer-checked:text-primary-foreground text-muted-foreground flex cursor-pointer items-center justify-center rounded-lg py-2 text-xs font-bold transition-all">
+                    In Progress
+                  </span>
                 </label>
                 <label class="flex-1">
-                  <input type="radio" name="profile" class="peer sr-only" />
-                  <span
-                    class="peer-checked:bg-primary peer-checked:text-primary-foreground text-muted-foreground flex cursor-pointer items-center justify-center rounded-lg py-2 text-xs font-bold transition-all"
-                    >No</span
-                  >
+                  <input
+                    type="radio"
+                    name="profile"
+                    value="No"
+                    class="peer sr-only"
+                  />
+                  <span class="peer-checked:bg-primary peer-checked:text-primary-foreground text-muted-foreground flex cursor-pointer items-center justify-center rounded-lg py-2 text-xs font-bold transition-all">
+                    No
+                  </span>
                 </label>
               </div>
             </div>
@@ -233,13 +218,10 @@ import Layout from "@/layouts/Layout.astro";
           <!-- 05: Timeline & Notes -->
           <section class="space-y-6">
             <div class="space-y-3">
-              <label
-                class="text-muted-foreground flex items-center gap-2 text-[10px] font-bold tracking-widest uppercase"
-              >
-                <span
-                  class="bg-primary text-primary-foreground flex h-5 w-5 items-center justify-center rounded-full text-[10px]"
-                  >05</span
-                >
+              <label class="text-muted-foreground flex items-center gap-2 text-[10px] font-bold tracking-widest uppercase">
+                <span class="bg-primary text-primary-foreground flex h-5 w-5 items-center justify-center rounded-full text-[10px]">
+                  05
+                </span>
                 Launch Target
               </label>
               <select
@@ -254,10 +236,9 @@ import Layout from "@/layouts/Layout.astro";
             </div>
 
             <div class="space-y-3">
-              <label
-                class="text-muted-foreground text-[10px] font-bold tracking-widest uppercase"
-                >Additional Notes (Optional)</label
-              >
+              <label class="text-muted-foreground text-[10px] font-bold tracking-widest uppercase">
+                Additional Notes (Optional)
+              </label>
               <textarea
                 name="notes"
                 rows="3"
@@ -267,10 +248,26 @@ import Layout from "@/layouts/Layout.astro";
             </div>
           </section>
 
+          {import.meta.env.TURNSTILE_SITE_KEY && (
+            <div
+              class="cf-turnstile"
+              data-sitekey={import.meta.env.TURNSTILE_SITE_KEY}
+              data-action="discovery"
+              data-response-field-name="_turnstile"
+              data-theme="auto"
+            />
+          )}
+
+          <p
+            id="discovery-error"
+            class="hidden text-center text-sm font-medium text-red-500"
+          ></p>
+
           <div class="pt-6">
             <button
               type="submit"
-              class="bg-primary hover:bg-primary/90 text-primary-foreground shadow-primary/30 h-16 w-full transform rounded-2xl text-xl font-black shadow-xl transition-all hover:-translate-y-1 active:scale-[0.98]"
+              id="discovery-submit-btn"
+              class="bg-primary hover:bg-primary/90 text-primary-foreground shadow-primary/30 h-16 w-full transform rounded-2xl text-xl font-black shadow-xl transition-all hover:-translate-y-1 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
             >
               Initialize Project →
             </button>
@@ -282,9 +279,7 @@ import Layout from "@/layouts/Layout.astro";
           id="success"
           class="bg-card absolute inset-0 z-20 hidden flex-col items-center justify-center rounded-[2.5rem] p-8 text-center backdrop-blur-xl"
         >
-          <div
-            class="bg-primary/20 text-primary mb-6 flex h-20 w-20 items-center justify-center rounded-full"
-          >
+          <div class="bg-primary/20 text-primary mb-6 flex h-20 w-20 items-center justify-center rounded-full">
             <svg
               xmlns="http://www.w3.org/2000/svg"
               width="40"
@@ -309,12 +304,13 @@ import Layout from "@/layouts/Layout.astro";
           <button
             onclick="location.reload()"
             class="text-primary mt-8 font-bold hover:underline"
-            >Send another update</button
           >
+            Send another update
+          </button>
         </div>
       </div>
     </div>
-  </div>
+  </main>
 
   <style>
     select {
@@ -334,18 +330,57 @@ import Layout from "@/layouts/Layout.astro";
   </style>
 
   <script>
-    // Bot protection: reject honeypot submissions silently
-    document
-      .getElementById("discoveryForm")
-      ?.addEventListener("submit", (e) => {
-        e.preventDefault();
-        const form = e.currentTarget as HTMLFormElement;
-        const honeypot = form?.querySelector<HTMLInputElement>(
-          'input[name="_company_url"]',
-        );
-        if (honeypot?.value) return;
-        document.getElementById("success")?.classList.remove("hidden");
+    import { actions, isActionError } from "astro:actions";
+
+    const discoveryForm = document.getElementById(
+      "discoveryForm",
+    ) as HTMLFormElement | null;
+    const loadedAtInput = document.getElementById(
+      "discovery-loaded-at",
+    ) as HTMLInputElement | null;
+    const errorEl = document.getElementById("discovery-error");
+    const submitBtn = document.getElementById(
+      "discovery-submit-btn",
+    ) as HTMLButtonElement | null;
+
+    if (loadedAtInput && !loadedAtInput.value) {
+      loadedAtInput.value = new Date().toISOString();
+    }
+
+    discoveryForm?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!discoveryForm) return;
+      const formData = new FormData(discoveryForm);
+      if (formData.get("_company_url")) return;
+
+      errorEl?.classList.add("hidden");
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Submitting...";
+      }
+
+      const { data, error } = await actions.submitDiscovery(formData);
+
+      if (error) {
+        if (errorEl) {
+          errorEl.textContent = isActionError(error)
+            ? error.message
+            : "Failed to submit discovery brief. Please try again.";
+          errorEl.classList.remove("hidden");
+        }
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = "Initialize Project →";
+        }
+        return;
+      }
+
+      if (data?.success) {
+        const successEl = document.getElementById("success");
+        successEl?.classList.remove("hidden");
+        successEl?.classList.add("flex");
         window.scrollTo({ top: 0, behavior: "smooth" });
-      });
+      }
+    });
   </script>
 </Layout>

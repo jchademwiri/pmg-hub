@@ -1,8 +1,8 @@
 'use server';
 
 import { z } from 'zod';
-import { getPortalSessionOrRedirect } from '@/lib/portal-session';
-import { getDb, clients, eq } from '@pmg/db';
+import { getScopedPortalDb } from '@/lib/portal-session';
+import { clients, eq } from '@pmg/db';
 import { revalidatePath } from 'next/cache';
 
 const optionalTrimmedString = z
@@ -33,29 +33,30 @@ export async function updateClientProfileAction(formData: {
   postalCode?: string;
   province?: string;
 }) {
-  try {
-    const { client } = await getPortalSessionOrRedirect();
+  const { client, run } = await getScopedPortalDb();
 
+  try {
     const parsed = UpdateProfileSchema.safeParse(formData);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Validation error' };
     }
 
-    const db = getDb();
-    await db
-      .update(clients)
-      .set({
-        name: parsed.data.name,
-        phone: parsed.data.phone || null,
-        registrationNumber: parsed.data.registrationNumber || null,
-        website: parsed.data.website || null,
-        billingAddress: parsed.data.billingAddress || null,
-        city: parsed.data.city || null,
-        postalCode: parsed.data.postalCode || null,
-        province: parsed.data.province || null,
-        updatedAt: new Date(),
-      })
-      .where(eq(clients.id, client.id));
+    await run((db) =>
+      db
+        .update(clients)
+        .set({
+          name: parsed.data.name,
+          phone: parsed.data.phone || null,
+          registrationNumber: parsed.data.registrationNumber || null,
+          website: parsed.data.website || null,
+          billingAddress: parsed.data.billingAddress || null,
+          city: parsed.data.city || null,
+          postalCode: parsed.data.postalCode || null,
+          province: parsed.data.province || null,
+          updatedAt: new Date(),
+        })
+        .where(eq(clients.id, client.id)),
+    );
 
     revalidatePath('/profile');
     revalidatePath('/', 'layout');
