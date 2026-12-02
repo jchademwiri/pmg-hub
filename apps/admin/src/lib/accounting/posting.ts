@@ -43,6 +43,7 @@ import {
   accountingPeriods,
   bankReconciliations,
   and,
+  asc,
   eq,
   inArray,
   sql,
@@ -1630,6 +1631,34 @@ async function postSimpleTwoLineJournal(data: {
     const actor = data.createdBy || 'system';
 
     await db.transaction(async (tx) => {
+      const [lockedPeriod] = await tx
+        .select({ status: accountingPeriods.status })
+        .from(accountingPeriods)
+        .where(eq(accountingPeriods.period, period))
+        .for('update');
+      const effectiveStatus = lockedPeriod?.status ?? p.status;
+      if (effectiveStatus !== 'open') {
+        throw new Error(
+          `Accounting period ${period} is ${effectiveStatus} and cannot be posted to.`,
+        );
+      }
+
+      const bankCodesToLock = Array.from(
+        new Set(
+          [data.debitCode, data.creditCode].filter(
+            (code) => code === '1010' || code === '1020' || code === '1030',
+          ),
+        ),
+      ).sort();
+      if (bankCodesToLock.length > 0) {
+        await tx
+          .select({ id: chartAccounts.id })
+          .from(chartAccounts)
+          .where(inArray(chartAccounts.code, bankCodesToLock))
+          .orderBy(asc(chartAccounts.code))
+          .for('update');
+      }
+
       const entryNumber = await getNextJournalEntryNumber(tx, data.date);
 
       let expenseId: string | undefined;
@@ -1751,6 +1780,21 @@ export async function postBankReconciliationAllocations(data: {
     const statementPeriod = data.statementDate.slice(0, 7);
     const actor = data.createdBy || 'system';
 
+    if (data.period !== statementPeriod) {
+      return {
+        error: `Reconciliation period (${data.period}) must match statement date period (${statementPeriod}).`,
+      };
+    }
+
+    const statementCents = Math.round(data.statementBalance * 100);
+    if (
+      !Number.isFinite(data.statementBalance) ||
+      Math.abs(data.statementBalance * 100 - statementCents) > 1e-6
+    ) {
+      return { error: 'Statement balance must have at most 2 decimal places.' };
+    }
+    const normalizedStatementBalance = statementCents / 100;
+
     for (const line of data.allocations) {
       if (line.accountCode === data.accountCode) {
         return { error: `Cannot allocate ${data.accountCode} against itself.` };
@@ -1758,13 +1802,17 @@ export async function postBankReconciliationAllocations(data: {
       if (!Number.isFinite(line.amount) || line.amount <= 0) {
         return { error: 'Each allocation line must have an amount greater than zero.' };
       }
+      const lineCents = Math.round(line.amount * 100);
+      if (Math.abs(line.amount * 100 - lineCents) > 1e-6) {
+        return { error: 'Allocation amounts must have at most 2 decimal places.' };
+      }
       if (!line.description?.trim()) {
         return { error: 'Each allocation line requires a description.' };
       }
     }
 
     const postedEntryIds = await db.transaction(async (tx) => {
-      // 1. Lock the posting period row inside the transaction
+      // 1. Lock the posting period row and bank chart account row inside the transaction
       const txPeriod = await ensureOpenPeriod(statementPeriod, tx);
       const [lockedPeriod] = await tx
         .select({ status: accountingPeriods.status })
@@ -1777,6 +1825,12 @@ export async function postBankReconciliationAllocations(data: {
           `Accounting period ${statementPeriod} is ${effectiveStatus} and cannot be posted to.`,
         );
       }
+
+      await tx
+        .select({ id: chartAccounts.id })
+        .from(chartAccounts)
+        .where(eq(chartAccounts.code, data.accountCode))
+        .for('update');
 
       // 2. Compute live GL book balance for this bank account as of statementDate
       const [bookRow] = await tx
@@ -1796,7 +1850,8 @@ export async function postBankReconciliationAllocations(data: {
       const bookBalance = Number(bookRow?.balance ?? 0);
 
       // 3. Verify integer-cent parity before posting anything
-      const rawVarianceCents = Math.round((data.statementBalance - bookBalance) * 100);
+      const bookCents = Math.round(bookBalance * 100);
+      const rawVarianceCents = statementCents - bookCents;
       const allocatedDeltaCents = data.allocations.reduce(
         (sum, line) => sum + (line.direction === 'inflow' ? 1 : -1) * Math.round(line.amount * 100),
         0,
@@ -1911,8 +1966,8 @@ export async function postBankReconciliationAllocations(data: {
           period: data.period,
           accountCode: data.accountCode,
           statementDate: data.statementDate,
-          statementBalance: data.statementBalance.toFixed(2),
-          bookBalance: data.statementBalance.toFixed(2),
+          statementBalance: normalizedStatementBalance.toFixed(2),
+          bookBalance: normalizedStatementBalance.toFixed(2),
           variance: '0.00',
           adjustmentJournalId: entryIds[0] ?? null,
           status: 'reconciled',
@@ -1926,10 +1981,10 @@ export async function postBankReconciliationAllocations(data: {
           target: [bankReconciliations.period, bankReconciliations.accountCode],
           set: {
             statementDate: data.statementDate,
-            statementBalance: data.statementBalance.toFixed(2),
-            bookBalance: data.statementBalance.toFixed(2),
+            statementBalance: normalizedStatementBalance.toFixed(2),
+            bookBalance: normalizedStatementBalance.toFixed(2),
             variance: '0.00',
-            adjustmentJournalId: entryIds[0] ?? null,
+            ...(entryIds.length > 0 ? { adjustmentJournalId: entryIds[0] } : {}),
             status: 'reconciled',
             draftAllocations: [],
             notes: data.notes?.trim() || null,

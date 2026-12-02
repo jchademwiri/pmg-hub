@@ -186,21 +186,39 @@ export async function saveBankReconciliationDraft(
       return { error: parsed.error.issues[0]?.message ?? 'Invalid draft reconciliation input.' };
     }
     const d = parsed.data;
+    const statementPeriod = d.statementDate.slice(0, 7);
+    if (d.period !== statementPeriod) {
+      return {
+        error: `Reconciliation period (${d.period}) must match statement date period (${statementPeriod}).`,
+      };
+    }
+
+    const statementCents = Math.round(d.statementBalance * 100);
+    if (Math.abs(d.statementBalance * 100 - statementCents) > 1e-6) {
+      return { error: 'Statement balance must have at most 2 decimal places.' };
+    }
+    const normalizedStatementBalance = statementCents / 100;
 
     for (const line of d.allocations) {
       if (line.accountCode === d.accountCode) {
         return { error: `Cannot allocate ${d.accountCode} against itself.` };
       }
+      const lineCents = Math.round(line.amount * 100);
+      if (Math.abs(line.amount * 100 - lineCents) > 1e-6) {
+        return { error: 'Allocation amounts must have at most 2 decimal places.' };
+      }
     }
 
     const tb = await getTrialBalance(undefined, undefined, undefined, d.statementDate);
     const bookBalance = tb.find((r) => r.accountCode === d.accountCode)?.balance ?? 0;
-    const rawVariance = Number((d.statementBalance - bookBalance).toFixed(2));
+    const bookCents = Math.round(bookBalance * 100);
+    const normalizedBookBalance = bookCents / 100;
+    const rawVariance = Number(((statementCents - bookCents) / 100).toFixed(2));
 
     const allocations: BankReconciliationAllocationLine[] = d.allocations.map((line) => ({
       id: line.id,
       accountCode: line.accountCode,
-      amount: Number(line.amount.toFixed(2)),
+      amount: Math.round(line.amount * 100) / 100,
       direction: line.direction,
       description: line.description.trim(),
       ...(line.expenseCategory?.trim() ? { expenseCategory: line.expenseCategory.trim() } : {}),
@@ -210,14 +228,15 @@ export async function saveBankReconciliationDraft(
       period: d.period,
       accountCode: d.accountCode as BankAccountCode,
       statementDate: d.statementDate,
-      statementBalance: d.statementBalance,
-      bookBalance,
+      statementBalance: normalizedStatementBalance,
+      bookBalance: normalizedBookBalance,
       variance: rawVariance,
       adjustmentJournalId: null,
       status: 'variance',
       draftAllocations: allocations,
       notes: d.notes?.trim() || null,
       reconciledBy: session.user.id,
+      rejectIfReconciled: true,
     });
 
     revalidateBankingPaths();

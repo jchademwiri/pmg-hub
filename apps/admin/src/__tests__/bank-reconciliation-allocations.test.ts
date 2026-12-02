@@ -40,6 +40,8 @@ const { state, mockDb, mockGetTrialBalance, mockUpsertBankRecon, mockEnsureOpenP
       journalEntryInserts: [] as any[],
       journalLineInserts: [] as any[],
       reconUpserts: [] as any[],
+      reconConflictUpdates: [] as any[],
+      existingReconStatus: null as 'variance' | 'reconciled' | null,
       entrySeq: 0,
     };
 
@@ -53,6 +55,11 @@ const { state, mockDb, mockGetTrialBalance, mockUpsertBankRecon, mockEnsureOpenP
     ]);
 
     const mockUpsertBankRecon = vi.fn(async (data: any) => {
+      if (data.rejectIfReconciled && state.existingReconStatus === 'reconciled') {
+        throw new Error(
+          `Reconciliation for ${data.accountCode} (${data.period}) is already finalized and cannot be overwritten by a draft.`,
+        );
+      }
       state.reconUpserts.push(data);
       return data;
     });
@@ -71,9 +78,13 @@ const { state, mockDb, mockGetTrialBalance, mockUpsertBankRecon, mockEnsureOpenP
         }),
         innerJoin: vi.fn().mockReturnThis(),
         where: vi.fn().mockReturnThis(),
+        orderBy: vi.fn().mockReturnThis(),
         for: vi.fn(async () => {
           if (tableName === 'accounting_periods_table') {
             return [{ status: state.periodStatus }];
+          }
+          if (tableName === 'chart_accounts_table') {
+            return [{ id: 'acct-1010' }];
           }
           return [];
         }),
@@ -113,8 +124,9 @@ const { state, mockDb, mockGetTrialBalance, mockUpsertBankRecon, mockEnsureOpenP
           }
           if (t === 'bank_reconciliations_table') {
             return {
-              onConflictDoUpdate: vi.fn(async () => {
+              onConflictDoUpdate: vi.fn(async (cfg: any) => {
                 state.reconUpserts.push(vals);
+                state.reconConflictUpdates.push(cfg);
               }),
             };
           }
@@ -168,6 +180,7 @@ vi.mock('@pmg/db', () => ({
   deriveDivisionPrefix: () => 'PMG',
   ACCOUNT_RATES: { pmg_share: 0.25 },
   and: (...args: any[]) => ({ op: 'and', args }),
+  asc: (col: any) => ({ op: 'asc', col }),
   eq: (a: any, b: any) => ({ op: 'eq', args: [a, b] }),
   inArray: (col: any, vals: any[]) => ({ op: 'inArray', args: [col, vals] }),
   sql: Object.assign(
@@ -203,6 +216,8 @@ describe('Split-Allocation Bank Reconciliation Actions', () => {
     state.journalEntryInserts = [];
     state.journalLineInserts = [];
     state.reconUpserts = [];
+    state.reconConflictUpdates = [];
+    state.existingReconStatus = null;
     state.entrySeq = 0;
   });
 
@@ -356,5 +371,61 @@ describe('Split-Allocation Bank Reconciliation Actions', () => {
     });
     expect(closedRes.error).toContain('closed');
     expect(state.journalEntryInserts).toHaveLength(0);
+  });
+
+  it('prevents overwriting finalized reconciliations with a draft and rejects mismatched period/date or sub-cent balances', async () => {
+    state.existingReconStatus = 'reconciled';
+    const finalizedConflict = await saveBankReconciliationDraft({
+      period: '2026-12',
+      accountCode: '1010',
+      statementDate: '2026-12-02',
+      statementBalance: 46006,
+      allocations: [],
+    });
+    expect(finalizedConflict.error).toContain('already finalized');
+    expect(state.reconUpserts).toHaveLength(0);
+
+    state.existingReconStatus = null;
+    const draftMismatch = await saveBankReconciliationDraft({
+      period: '2026-11',
+      accountCode: '1010',
+      statementDate: '2026-12-02',
+      statementBalance: 46006,
+      allocations: [],
+    });
+    expect(draftMismatch.error).toContain('must match statement date period');
+
+    const finalizeMismatch = await finalizeBankReconciliation({
+      period: '2026-11',
+      accountCode: '1010',
+      statementDate: '2026-12-02',
+      statementBalance: 46006,
+      allocations: [],
+    });
+    expect(finalizeMismatch.error).toContain('must match statement date period');
+
+    const subCent = await finalizeBankReconciliation({
+      period: '2026-12',
+      accountCode: '1010',
+      statementDate: '2026-12-02',
+      statementBalance: 2.675,
+      allocations: [],
+    });
+    expect(subCent.error).toContain('at most 2 decimal places');
+  });
+
+  it('preserves existing adjustmentJournalId on conflict when finalizing with empty allocations', async () => {
+    const res = await finalizeBankReconciliation({
+      period: '2026-12',
+      accountCode: '1010',
+      statementDate: '2026-12-02',
+      statementBalance: 46006,
+      allocations: [],
+    });
+
+    expect(res).toEqual({ status: 'reconciled', entryCount: 0 });
+    expect(state.reconUpserts).toHaveLength(1);
+    expect(state.reconConflictUpdates).toHaveLength(1);
+    expect(state.reconConflictUpdates[0]?.set).not.toHaveProperty('adjustmentJournalId');
   });
 });

@@ -70,11 +70,19 @@ function createLineId() {
   return `alloc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+type BookLookupState = {
+  accountCode: BankAccountCode;
+  statementDate: string;
+  balance: number | null;
+  status: 'loading' | 'ready' | 'error';
+  error?: string;
+};
+
 export function BankReconciliationDialog({
   open,
   onOpenChange,
   initialRecord,
-  overviewBalances,
+  overviewBalances: _overviewBalances,
   allocationAccounts,
   today,
   onCompleted,
@@ -86,14 +94,37 @@ export function BankReconciliationDialog({
   const [recStatementBal, setRecStatementBal] = React.useState('');
   const [recNotes, setRecNotes] = React.useState('');
   const [allocations, setAllocations] = React.useState<BankReconciliationAllocationLine[]>([]);
-  const [bookBalance, setBookBalance] = React.useState<number>(overviewBalances['1010'] ?? 0);
-  const [loadingBook, setLoadingBook] = React.useState(false);
+  const [lookupRetryTick, setLookupRetryTick] = React.useState(0);
+  const [bookLookup, setBookLookup] = React.useState<BookLookupState>({
+    accountCode: '1010',
+    statementDate: today,
+    balance: null,
+    status: 'loading',
+  });
 
+  const prevOpenRef = React.useRef(false);
+  const prevRecordRef = React.useRef<ReconciliationDialogRecord | null | undefined>(undefined);
+  const sessionIdRef = React.useRef(0);
   const fetchSeqRef = React.useRef(0);
 
-  // Sync dialog fields when opened or when switching initialRecord
+  // Sync dialog fields ONLY when opened or when switching initialRecord (ignore parent overviewBalances re-renders)
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      prevOpenRef.current = false;
+      return;
+    }
+
+    const didJustOpen = !prevOpenRef.current;
+    const didChangeRecord = prevRecordRef.current !== initialRecord;
+    prevOpenRef.current = true;
+    prevRecordRef.current = initialRecord;
+
+    if (!didJustOpen && !didChangeRecord) {
+      return;
+    }
+
+    sessionIdRef.current += 1;
+
     if (initialRecord) {
       const code = (
         ['1010', '1020', '1030'].includes(initialRecord.accountCode)
@@ -110,7 +141,12 @@ export function BankReconciliationDialog({
           ? initialRecord.draftAllocations.map((l) => ({ ...l }))
           : [],
       );
-      setBookBalance(initialRecord.bookBalance);
+      setBookLookup({
+        accountCode: code,
+        statementDate: initialRecord.statementDate,
+        balance: null,
+        status: 'loading',
+      });
     } else {
       setRecAccount('1010');
       setRecPeriod(today.slice(0, 7));
@@ -118,38 +154,87 @@ export function BankReconciliationDialog({
       setRecStatementBal('');
       setRecNotes('');
       setAllocations([]);
-      setBookBalance(overviewBalances['1010'] ?? 0);
+      setBookLookup({
+        accountCode: '1010',
+        statementDate: today,
+        balance: null,
+        status: 'loading',
+      });
     }
-  }, [open, initialRecord, today, overviewBalances]);
+  }, [open, initialRecord, today]);
 
-  // Fetch accurate GL book balance as of recDate whenever account or date changes
+  // Fetch accurate GL book balance as of recDate whenever account, date, or retry changes
   React.useEffect(() => {
-    if (!open || !/^\d{4}-\d{2}-\d{2}$/.test(recDate)) return;
+    if (!open) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(recDate)) {
+      setBookLookup({
+        accountCode: recAccount,
+        statementDate: recDate,
+        balance: null,
+        status: 'error',
+        error: 'Select a valid statement date.',
+      });
+      return;
+    }
+
     const seq = ++fetchSeqRef.current;
-    setLoadingBook(true);
+    setBookLookup({
+      accountCode: recAccount,
+      statementDate: recDate,
+      balance: null,
+      status: 'loading',
+    });
+
     void getBankBookBalanceForDate(recAccount, recDate)
       .then((res) => {
         if (seq !== fetchSeqRef.current) return;
         if (typeof res.bookBalance === 'number') {
-          setBookBalance(res.bookBalance);
+          setBookLookup({
+            accountCode: recAccount,
+            statementDate: recDate,
+            balance: res.bookBalance,
+            status: 'ready',
+          });
+        } else {
+          setBookLookup({
+            accountCode: recAccount,
+            statementDate: recDate,
+            balance: null,
+            status: 'error',
+            error: res.error ?? 'Failed to load GL book balance.',
+          });
         }
       })
-      .catch(() => {
-        // Keep current fallback bookBalance on transient error
-      })
-      .finally(() => {
-        if (seq === fetchSeqRef.current) {
-          setLoadingBook(false);
-        }
+      .catch((err) => {
+        if (seq !== fetchSeqRef.current) return;
+        setBookLookup({
+          accountCode: recAccount,
+          statementDate: recDate,
+          balance: null,
+          status: 'error',
+          error: err instanceof Error ? err.message : 'Failed to load GL book balance.',
+        });
       });
-  }, [open, recAccount, recDate]);
+  }, [open, recAccount, recDate, lookupRetryTick]);
+
+  const loadingBook = bookLookup.status === 'loading';
+  const hasFreshBookBalance =
+    bookLookup.status === 'ready' &&
+    bookLookup.balance !== null &&
+    bookLookup.accountCode === recAccount &&
+    bookLookup.statementDate === recDate;
+  const bookBalance = hasFreshBookBalance ? bookLookup.balance : null;
+  const periodMatchesDate = /^\d{4}-\d{2}-\d{2}$/.test(recDate)
+    ? recPeriod === recDate.slice(0, 7)
+    : true;
 
   const parsedStatement = recStatementBal.trim() === '' ? null : Number.parseFloat(recStatementBal);
   const hasValidStatement = parsedStatement !== null && Number.isFinite(parsedStatement);
 
-  const totalVarianceCents = hasValidStatement
-    ? Math.round((parsedStatement - bookBalance) * 100)
-    : null;
+  const totalVarianceCents =
+    hasValidStatement && bookBalance !== null
+      ? Math.round(parsedStatement * 100) - Math.round(bookBalance * 100)
+      : null;
   const allocatedNetCents = allocations.reduce((sum, line) => {
     const lineCents = Number.isFinite(line.amount) ? Math.round(line.amount * 100) : 0;
     return sum + (line.direction === 'inflow' ? lineCents : -lineCents);
@@ -229,6 +314,13 @@ export function BankReconciliationDialog({
     return balanceSheetAccounts[0]?.code ?? allocationAccounts[0]?.code ?? '3010';
   }
 
+  function handleAccountChange(nextAccount: BankAccountCode) {
+    setRecAccount(nextAccount);
+    setAllocations((prev) =>
+      prev.map((line) => (line.accountCode === nextAccount ? { ...line, accountCode: '' } : line)),
+    );
+  }
+
   function handleAddLine() {
     const rem = remainingVariance ?? 0;
     const direction: 'outflow' | 'inflow' = rem > 0 ? 'inflow' : 'outflow';
@@ -268,11 +360,28 @@ export function BankReconciliationDialog({
     setAllocations((prev) => prev.filter((l) => l.id !== id));
   }
 
+  const hasInvalidTarget = allocations.some((l) => !l.accountCode || l.accountCode === recAccount);
+
+  function handleDialogOpenChange(nextOpen: boolean) {
+    if (!nextOpen && isPending) return;
+    onOpenChange(nextOpen);
+  }
+
   function handleSaveDraft() {
     if (!hasValidStatement || parsedStatement === null) {
       toast.error('Enter the closing balance from your bank statement before saving.');
       return;
     }
+    if (!periodMatchesDate) {
+      toast.error('Reconciliation period must match the statement date month.');
+      return;
+    }
+    if (hasInvalidTarget) {
+      toast.error('Select a valid target account (different from the selected bank account).');
+      return;
+    }
+
+    const submitSessionId = sessionIdRef.current;
 
     startTransition(async () => {
       const res = await saveBankReconciliationDraft({
@@ -292,7 +401,9 @@ export function BankReconciliationDialog({
       toast.success(
         `Saved in-progress reconciliation for ${recAccount} (${fmtMonthYear(recPeriod)}). Resume anytime to finish allocating.`,
       );
-      onOpenChange(false);
+      if (sessionIdRef.current === submitSessionId) {
+        onOpenChange(false);
+      }
       onCompleted();
     });
   }
@@ -301,6 +412,18 @@ export function BankReconciliationDialog({
     e.preventDefault();
     if (!hasValidStatement || parsedStatement === null) {
       toast.error('Enter the closing balance from your bank statement.');
+      return;
+    }
+    if (loadingBook || !hasFreshBookBalance) {
+      toast.error('Wait for the live GL book balance to finish loading before finalizing.');
+      return;
+    }
+    if (!periodMatchesDate) {
+      toast.error('Reconciliation period must match the statement date month.');
+      return;
+    }
+    if (hasInvalidTarget) {
+      toast.error('Each allocation line must target a different account than the bank account.');
       return;
     }
     if (!isBalanced) {
@@ -317,6 +440,8 @@ export function BankReconciliationDialog({
       toast.error('Every allocation line must have an amount > 0 and a clear description.');
       return;
     }
+
+    const submitSessionId = sessionIdRef.current;
 
     startTransition(async () => {
       const res = await finalizeBankReconciliation({
@@ -339,18 +464,32 @@ export function BankReconciliationDialog({
           ? `${recAccount} reconciled for ${fmtMonthYear(recPeriod)} with ${count} allocation journal entr${count === 1 ? 'y' : 'ies'}.`
           : `${recAccount} reconciled for ${fmtMonthYear(recPeriod)} (R 0.00 variance).`,
       );
-      onOpenChange(false);
+      if (sessionIdRef.current === submitSessionId) {
+        onOpenChange(false);
+      }
       onCompleted();
     });
   }
 
   const linesValidForFinalize = allocations.every(
-    (l) => Number.isFinite(l.amount) && l.amount > 0 && l.description.trim().length > 0,
+    (l) =>
+      Boolean(l.accountCode) &&
+      l.accountCode !== recAccount &&
+      Number.isFinite(l.amount) &&
+      l.amount > 0 &&
+      l.description.trim().length > 0,
   );
-  const canFinalize = hasValidStatement && isBalanced && linesValidForFinalize && !isPending;
+  const canFinalize =
+    hasValidStatement &&
+    hasFreshBookBalance &&
+    periodMatchesDate &&
+    isBalanced &&
+    linesValidForFinalize &&
+    !isPending &&
+    !loadingBook;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleDialogOpenChange}>
       <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
         <form onSubmit={handleFinalizeSubmit}>
           <DialogHeader>
@@ -371,7 +510,8 @@ export function BankReconciliationDialog({
                 <FieldLabel htmlFor="rec-account">Bank Account</FieldLabel>
                 <Select
                   value={recAccount}
-                  onValueChange={(v) => setRecAccount(v as BankAccountCode)}
+                  onValueChange={(v) => handleAccountChange(v as BankAccountCode)}
+                  disabled={isPending}
                 >
                   <SelectTrigger id="rec-account">
                     <SelectValue />
@@ -390,6 +530,7 @@ export function BankReconciliationDialog({
                   type="month"
                   value={recPeriod}
                   onChange={(e) => setRecPeriod(e.target.value)}
+                  disabled={isPending}
                   required
                 />
               </Field>
@@ -399,7 +540,14 @@ export function BankReconciliationDialog({
                   id="rec-date"
                   type="date"
                   value={recDate}
-                  onChange={(e) => setRecDate(e.target.value)}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setRecDate(nextDate);
+                    if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+                      setRecPeriod(nextDate.slice(0, 7));
+                    }
+                  }}
+                  disabled={isPending}
                   required
                 />
               </Field>
@@ -412,10 +560,21 @@ export function BankReconciliationDialog({
                   value={recStatementBal}
                   onChange={(e) => setRecStatementBal(e.target.value)}
                   placeholder="0.00"
+                  disabled={isPending}
                   required
                 />
               </Field>
             </div>
+
+            {!periodMatchesDate && (
+              <div
+                role="alert"
+                className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300"
+              >
+                Reconciliation period ({recPeriod}) must match statement date month (
+                {recDate.slice(0, 7)}).
+              </div>
+            )}
 
             {/* Balance & Variance Tracker */}
             <div className="rounded-lg border bg-muted/40 p-3.5 text-xs space-y-2">
@@ -423,11 +582,32 @@ export function BankReconciliationDialog({
                 <div>
                   <p className="text-muted-foreground">Book Balance ({recDate})</p>
                   <p className="font-semibold tabular-nums text-sm flex items-center gap-1.5">
-                    {formatZAR(bookBalance)}
-                    {loadingBook && (
-                      <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
+                    {loadingBook ? (
+                      <>
+                        <span>Loading…</span>
+                        <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
+                      </>
+                    ) : bookBalance !== null ? (
+                      formatZAR(bookBalance)
+                    ) : (
+                      <span className="text-red-600">Unavailable</span>
                     )}
                   </p>
+                  {bookLookup.status === 'error' && (
+                    <div className="mt-1 flex items-center gap-1.5 text-[11px] text-red-600">
+                      <span>{bookLookup.error ?? 'Lookup failed.'}</span>
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="sm"
+                        disabled={isPending}
+                        onClick={() => setLookupRetryTick((n) => n + 1)}
+                        className="h-auto p-0 text-[11px]"
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                  )}
                 </div>
                 <div>
                   <p className="text-muted-foreground">Statement Balance</p>
@@ -533,6 +713,7 @@ export function BankReconciliationDialog({
                       size="sm"
                       variant="outline"
                       onClick={handleAddLine}
+                      disabled={isPending}
                       className="gap-1 shrink-0"
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -547,152 +728,175 @@ export function BankReconciliationDialog({
                     </p>
                   ) : (
                     <div className="space-y-3">
-                      {allocations.map((line, idx) => (
-                        <div
-                          key={line.id}
-                          className="rounded-md border bg-background p-3 space-y-2.5"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-medium text-muted-foreground">
-                              Allocation #{idx + 1}
-                            </span>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleRemoveLine(line.id)}
-                              aria-label={`Remove allocation ${idx + 1}`}
-                              className="h-7 px-2 text-xs text-muted-foreground hover:text-red-600"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                            <div className="sm:col-span-5">
-                              <Field>
-                                <FieldLabel htmlFor={`alloc-acct-${line.id}`}>
-                                  Target Account
-                                </FieldLabel>
-                                <Select
-                                  value={line.accountCode}
-                                  onValueChange={(v) =>
-                                    handleUpdateLine(line.id, { accountCode: v })
-                                  }
-                                >
-                                  <SelectTrigger id={`alloc-acct-${line.id}`}>
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    {balanceSheetAccounts.length > 0 && (
-                                      <SelectGroup>
-                                        <SelectLabel>Balance Sheet (No P&amp;L Impact)</SelectLabel>
-                                        {balanceSheetAccounts.map((a) => (
-                                          <SelectItem key={a.id} value={a.code}>
-                                            {a.code} · {a.name}
-                                          </SelectItem>
-                                        ))}
-                                      </SelectGroup>
-                                    )}
-                                    {expenseAccounts.length > 0 && (
-                                      <SelectGroup>
-                                        <SelectLabel>
-                                          P&amp;L Operating Expenses (Reduces Profit)
-                                        </SelectLabel>
-                                        {expenseAccounts.map((a) => (
-                                          <SelectItem key={a.id} value={a.code}>
-                                            {a.code} · {a.name}
-                                          </SelectItem>
-                                        ))}
-                                      </SelectGroup>
-                                    )}
-                                    {incomeAccounts.length > 0 && (
-                                      <SelectGroup>
-                                        <SelectLabel>P&amp;L Income</SelectLabel>
-                                        {incomeAccounts.map((a) => (
-                                          <SelectItem key={a.id} value={a.code}>
-                                            {a.code} · {a.name}
-                                          </SelectItem>
-                                        ))}
-                                      </SelectGroup>
-                                    )}
-                                  </SelectContent>
-                                </Select>
-                              </Field>
+                      {allocations.map((line, idx) => {
+                        const isLineTargetInvalid =
+                          !line.accountCode || line.accountCode === recAccount;
+                        return (
+                          <div
+                            key={line.id}
+                            className={`rounded-md border bg-background p-3 space-y-2.5 ${
+                              isLineTargetInvalid ? 'border-red-500/60' : ''
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-medium text-muted-foreground">
+                                Allocation #{idx + 1}
+                              </span>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => handleRemoveLine(line.id)}
+                                disabled={isPending}
+                                aria-label={`Remove allocation ${idx + 1}`}
+                                className="h-7 px-2 text-xs text-muted-foreground hover:text-red-600"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
                             </div>
 
-                            <div className="sm:col-span-3">
-                              <Field>
-                                <FieldLabel htmlFor={`alloc-dir-${line.id}`}>Direction</FieldLabel>
-                                <Select
-                                  value={line.direction}
-                                  onValueChange={(v) =>
-                                    handleUpdateLine(line.id, {
-                                      direction: v as 'outflow' | 'inflow',
-                                    })
-                                  }
-                                >
-                                  <SelectTrigger id={`alloc-dir-${line.id}`}>
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="outflow">Outflow (− Bank)</SelectItem>
-                                    <SelectItem value="inflow">Inflow (+ Bank)</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </Field>
-                            </div>
-
-                            <div className="sm:col-span-4">
-                              <Field>
-                                <div className="flex items-center justify-between gap-1">
-                                  <FieldLabel htmlFor={`alloc-amt-${line.id}`}>
-                                    Amount (R)
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                              <div className="sm:col-span-5">
+                                <Field>
+                                  <FieldLabel htmlFor={`alloc-acct-${line.id}`}>
+                                    Target Account
                                   </FieldLabel>
-                                  {remainingVariance !== null &&
-                                    Math.abs(remainingVariance) >= 0.01 && (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleUseRemaining(line.id)}
-                                        className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
-                                      >
-                                        Use remaining
-                                      </button>
-                                    )}
-                                </div>
-                                <Input
-                                  id={`alloc-amt-${line.id}`}
-                                  type="number"
-                                  step="0.01"
-                                  min="0"
-                                  value={line.amount === 0 ? '' : String(line.amount)}
-                                  onChange={(e) =>
-                                    handleUpdateLine(line.id, {
-                                      amount:
-                                        e.target.value.trim() === ''
-                                          ? 0
-                                          : Number.parseFloat(e.target.value) || 0,
-                                    })
-                                  }
-                                  placeholder="0.00"
-                                />
-                              </Field>
-                            </div>
-                          </div>
+                                  <Select
+                                    value={line.accountCode}
+                                    onValueChange={(v) =>
+                                      handleUpdateLine(line.id, { accountCode: v })
+                                    }
+                                    disabled={isPending}
+                                  >
+                                    <SelectTrigger id={`alloc-acct-${line.id}`}>
+                                      <SelectValue placeholder="Select target account" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      {balanceSheetAccounts.length > 0 && (
+                                        <SelectGroup>
+                                          <SelectLabel>
+                                            Balance Sheet (No P&amp;L Impact)
+                                          </SelectLabel>
+                                          {balanceSheetAccounts.map((a) => (
+                                            <SelectItem key={a.id} value={a.code}>
+                                              {a.code} · {a.name}
+                                            </SelectItem>
+                                          ))}
+                                        </SelectGroup>
+                                      )}
+                                      {expenseAccounts.length > 0 && (
+                                        <SelectGroup>
+                                          <SelectLabel>
+                                            P&amp;L Operating Expenses (Reduces Profit)
+                                          </SelectLabel>
+                                          {expenseAccounts.map((a) => (
+                                            <SelectItem key={a.id} value={a.code}>
+                                              {a.code} · {a.name}
+                                            </SelectItem>
+                                          ))}
+                                        </SelectGroup>
+                                      )}
+                                      {incomeAccounts.length > 0 && (
+                                        <SelectGroup>
+                                          <SelectLabel>P&amp;L Income</SelectLabel>
+                                          {incomeAccounts.map((a) => (
+                                            <SelectItem key={a.id} value={a.code}>
+                                              {a.code} · {a.name}
+                                            </SelectItem>
+                                          ))}
+                                        </SelectGroup>
+                                      )}
+                                    </SelectContent>
+                                  </Select>
+                                  {isLineTargetInvalid && (
+                                    <p className="mt-1 text-[11px] text-red-600">
+                                      Choose a different account than {recAccount}.
+                                    </p>
+                                  )}
+                                </Field>
+                              </div>
 
-                          <Field>
-                            <FieldLabel htmlFor={`alloc-desc-${line.id}`}>Description</FieldLabel>
-                            <Input
-                              id={`alloc-desc-${line.id}`}
-                              value={line.description}
-                              onChange={(e) =>
-                                handleUpdateLine(line.id, { description: e.target.value })
-                              }
-                              placeholder="e.g. Owner personal drawings / Monthly bank fees"
-                            />
-                          </Field>
-                        </div>
-                      ))}
+                              <div className="sm:col-span-3">
+                                <Field>
+                                  <FieldLabel htmlFor={`alloc-dir-${line.id}`}>
+                                    Direction
+                                  </FieldLabel>
+                                  <Select
+                                    value={line.direction}
+                                    onValueChange={(v) =>
+                                      handleUpdateLine(line.id, {
+                                        direction: v as 'outflow' | 'inflow',
+                                      })
+                                    }
+                                    disabled={isPending}
+                                  >
+                                    <SelectTrigger id={`alloc-dir-${line.id}`}>
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="outflow">Outflow (− Bank)</SelectItem>
+                                      <SelectItem value="inflow">Inflow (+ Bank)</SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                </Field>
+                              </div>
+
+                              <div className="sm:col-span-4">
+                                <Field>
+                                  <div className="flex items-center justify-between gap-1">
+                                    <FieldLabel htmlFor={`alloc-amt-${line.id}`}>
+                                      Amount (R)
+                                    </FieldLabel>
+                                    {remainingVariance !== null &&
+                                      Math.abs(remainingVariance) >= 0.01 && (
+                                        <Button
+                                          type="button"
+                                          variant="link"
+                                          size="sm"
+                                          disabled={isPending}
+                                          onClick={() => handleUseRemaining(line.id)}
+                                          className="h-auto p-0 text-[11px] font-medium"
+                                        >
+                                          Use remaining
+                                        </Button>
+                                      )}
+                                  </div>
+                                  <Input
+                                    id={`alloc-amt-${line.id}`}
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    value={line.amount === 0 ? '' : String(line.amount)}
+                                    onChange={(e) =>
+                                      handleUpdateLine(line.id, {
+                                        amount:
+                                          e.target.value.trim() === ''
+                                            ? 0
+                                            : Number.parseFloat(e.target.value) || 0,
+                                      })
+                                    }
+                                    placeholder="0.00"
+                                    disabled={isPending}
+                                  />
+                                </Field>
+                              </div>
+                            </div>
+
+                            <Field>
+                              <FieldLabel htmlFor={`alloc-desc-${line.id}`}>Description</FieldLabel>
+                              <Input
+                                id={`alloc-desc-${line.id}`}
+                                value={line.description}
+                                onChange={(e) =>
+                                  handleUpdateLine(line.id, { description: e.target.value })
+                                }
+                                placeholder="e.g. Owner personal drawings / Monthly bank fees"
+                                disabled={isPending}
+                              />
+                            </Field>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -723,18 +927,24 @@ export function BankReconciliationDialog({
                 value={recNotes}
                 onChange={(e) => setRecNotes(e.target.value)}
                 placeholder="e.g. Matched against FNB PDF statement #12"
+                disabled={isPending}
               />
             </Field>
           </div>
 
           <DialogFooter className="flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isPending}
+              onClick={() => handleDialogOpenChange(false)}
+            >
               Cancel
             </Button>
             <Button
               type="button"
               variant="secondary"
-              disabled={isPending || !hasValidStatement}
+              disabled={isPending || !hasValidStatement || !periodMatchesDate || hasInvalidTarget}
               onClick={handleSaveDraft}
               className="gap-1.5"
             >

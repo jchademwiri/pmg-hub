@@ -321,6 +321,15 @@ export function BankingClient({
     setReconcileOpen(true);
   }
 
+  const overviewBalances = React.useMemo(
+    () => ({
+      '1010': overview.chequeBalance,
+      '1020': overview.savingsBalance,
+      '1030': overview.taxReserveBalance,
+    }),
+    [overview.chequeBalance, overview.savingsBalance, overview.taxReserveBalance],
+  );
+
   // Owner withdrawal form
   const [wdMode, setWdMode] = React.useState<'director_loan' | 'loan_repayment' | 'salary_advance'>(
     'director_loan',
@@ -932,11 +941,7 @@ export function BankingClient({
           if (!next) setResumingRec(null);
         }}
         initialRecord={resumingRec}
-        overviewBalances={{
-          '1010': overview.chequeBalance,
-          '1020': overview.savingsBalance,
-          '1030': overview.taxReserveBalance,
-        }}
+        overviewBalances={overviewBalances}
         allocationAccounts={allocationAccounts}
         today={today}
         onCompleted={() => router.refresh()}
