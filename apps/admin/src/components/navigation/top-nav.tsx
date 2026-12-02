@@ -1,6 +1,9 @@
 'use client';
 
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { Camera, ChevronLeft } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { Separator } from '@/components/ui/separator';
 import { ThemeToggle } from '@/components/ui/theme-toggle';
@@ -77,8 +80,6 @@ function deriveLabel(pathname: string): string {
   return segment.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-import { ChevronLeft } from 'lucide-react';
-
 export function TopNav() {
   const pathname = usePathname();
   const { total, totalVariant, customLabel, rightContent } = usePageHeader();
@@ -136,6 +137,13 @@ export function TopNav() {
         {rightContent}
         {total && (
           <span className={`text-sm font-semibold tabular-nums ${totalColor}`}>{total}</span>
+        )}
+        {pathname !== '/snap' && (
+          <Button variant="ghost" size="icon" asChild className="size-8">
+            <Link href="/snap" aria-label="Quick Receipt Snap" title="Quick Receipt Snap">
+              <Camera className="size-4" />
+            </Link>
+          </Button>
         )}
         <ThemeToggle />
       </div>
