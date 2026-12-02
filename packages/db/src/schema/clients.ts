@@ -1,9 +1,26 @@
-import { boolean, index, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  index,
+  integer,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
 import { relations, sql } from 'drizzle-orm';
 import { income } from './income';
 import { expenses } from './expenses';
 import { divisions } from './divisions';
 import { user } from './auth';
+
+export const clientBillingModeEnum = pgEnum('client_billing_mode', [
+  'per_job',
+  'monthly_consolidated',
+]);
+
+export type ClientBillingMode = (typeof clientBillingModeEnum.enumValues)[number];
 
 export const clients = pgTable(
   'clients',
@@ -17,6 +34,8 @@ export const clients = pgTable(
     isActive: boolean('is_active').notNull().default(true),
     isRetainer: boolean('is_retainer').notNull().default(false),
     excludeFromAutoStatements: boolean('exclude_from_auto_statements').notNull().default(false),
+    billingMode: clientBillingModeEnum('billing_mode').notNull().default('per_job'),
+    consolidatedBillingDay: integer('consolidated_billing_day'),
     userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
     registrationNumber: text('registration_number'),
     website: text('website'),

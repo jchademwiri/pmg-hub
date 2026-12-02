@@ -41,16 +41,10 @@ import { fmtDate, getSASTParts, getSASTToday } from '@/lib/format';
 import { getPortalBaseUrl } from '@/lib/portal-url';
 import { generateBillingPdf } from '@/lib/server-billing-pdf';
 import { isPeriodClosed, getMinAllowedDate, getMinDateErrorMessage } from '@/lib/date-rules';
+import { advanceNextRunDate } from '@/lib/recurring-schedule';
 import { runRecurringBillingInternal, type RecurringFrequency } from '@/lib/cron/internal-runners';
 
 export type { RecurringFrequency };
-
-const FREQUENCY_MONTHS: Record<RecurringFrequency, number> = {
-  monthly: 1,
-  quarterly: 3,
-  semi_annually: 6,
-  annually: 12,
-};
 
 export interface CreateRecurringInvoiceInput {
   divisionId: string;
@@ -283,22 +277,6 @@ function calculateInitialNextRunDate(cycleDay = 26): string {
   const maxDays = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
   const safeDay = Math.min(Math.max(1, cycleDay), maxDays);
   const d = new Date(Date.UTC(targetYear, targetMonth, safeDay));
-  return d.toISOString().slice(0, 10);
-}
-
-function advanceNextRunDate(
-  dateStr: string,
-  cycleDay = 26,
-  frequency: RecurringFrequency = 'monthly',
-): string {
-  const [y, m] = dateStr.split('-').map(Number);
-  const stepMonths = FREQUENCY_MONTHS[frequency] ?? 1;
-  const totalMonths = y! * 12 + (m! - 1) + stepMonths;
-  const nextYear = Math.floor(totalMonths / 12);
-  const nextMonth = totalMonths % 12; // 0-11
-  const maxDays = new Date(Date.UTC(nextYear, nextMonth + 1, 0)).getUTCDate();
-  const safeDay = Math.min(Math.max(1, cycleDay), maxDays);
-  const d = new Date(Date.UTC(nextYear, nextMonth, safeDay));
   return d.toISOString().slice(0, 10);
 }
 
@@ -660,6 +638,7 @@ export interface CreateRecurringExpenseInput {
   frequency?: RecurringFrequency;
   billingCycleDay?: number;
   nextDueDate?: string | null;
+  autoPost?: boolean;
   clientId?: string | null;
   notes?: string | null;
 }
@@ -672,6 +651,7 @@ export interface UpdateRecurringExpenseInput {
   frequency?: RecurringFrequency;
   billingCycleDay?: number;
   nextDueDate?: string | null;
+  autoPost?: boolean;
   clientId?: string | null;
   notes?: string | null;
 }
@@ -708,6 +688,7 @@ export async function createRecurringExpense(
         amount: String(data.amount.toFixed(2)),
         billingCycleDay: cycleDay,
         nextDueDate,
+        autoPost: data.autoPost ?? false,
         clientId: data.clientId || null,
         notes: data.notes || null,
         status: 'active',
@@ -756,6 +737,7 @@ export async function updateRecurringExpense(
         amount: String(data.amount.toFixed(2)),
         billingCycleDay: cycleDay,
         nextDueDate,
+        autoPost: data.autoPost ?? false,
         clientId: data.clientId || null,
         notes: data.notes || null,
         updatedAt: new Date(),
@@ -805,6 +787,7 @@ export async function getRecurringExpenseDetail(
         amount: recurringExpenses.amount,
         billingCycleDay: recurringExpenses.billingCycleDay,
         nextDueDate: sql<string>`${recurringExpenses.nextDueDate}::text`,
+        autoPost: recurringExpenses.autoPost,
         clientId: recurringExpenses.clientId,
         notes: recurringExpenses.notes,
         status: recurringExpenses.status,
@@ -840,6 +823,29 @@ export async function setRecurringExpenseStatus(
     return {};
   } catch {
     return { error: 'Failed to update subscription status.' };
+  }
+}
+
+export async function setRecurringExpenseAutoPost(
+  id: string,
+  autoPost: boolean,
+): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
+  try {
+    const db = getDb();
+    await db
+      .update(recurringExpenses)
+      .set({ autoPost, updatedAt: new Date() })
+      .where(eq(recurringExpenses.id, id));
+
+    revalidatePath('/finance/recurring');
+    return {};
+  } catch {
+    return { error: 'Failed to update auto-post setting.' };
   }
 }
 
