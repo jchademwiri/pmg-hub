@@ -135,6 +135,7 @@ export const recurringExpenses = pgTable(
     nextDueDate: date('next_due_date').notNull(),
     lastPaidDate: date('last_paid_date'),
     status: recurringExpenseStatusEnum('status').notNull().default('active'),
+    autoPost: boolean('auto_post').notNull().default(false),
     clientId: uuid('client_id').references(() => clients.id, { onDelete: 'set null' }), // Optional link if pass-through project expense
     notes: text('notes'),
     createdBy: text('created_by').notNull(),

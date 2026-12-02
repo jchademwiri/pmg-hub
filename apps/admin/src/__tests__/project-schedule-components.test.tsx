@@ -316,6 +316,13 @@ describe('ProjectEditDialog', () => {
     actualCompletionDate: null,
     submissionDate: null,
     sortOrder: null,
+    billingItemId: null,
+    billableQuantity: '1',
+    billableAmount: null,
+    billingStatus: 'unbilled' as const,
+    billingPeriod: null,
+    invoiceId: null,
+    invoicedAt: null,
     createdAt: new Date('2026-06-01'),
     updatedAt: null,
   };
