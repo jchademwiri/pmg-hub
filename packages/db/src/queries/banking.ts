@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { db } from '../client';
 import {
   bankReconciliations,
@@ -7,10 +7,12 @@ import {
   journalEntries,
   journalLines,
   type BankReconciliation,
+  type BankReconciliationAllocationLine,
 } from '../schema';
 import { getTrialBalance } from './accounting';
 
 export type BankAccountCode = '1010' | '1020' | '1030';
+export type { BankReconciliationAllocationLine };
 
 export type BankMovementRow = {
   id: string;
@@ -54,56 +56,75 @@ export type PeriodReconciliationStatus = {
  * movements, reconciliation history, and FY2027/28 transition status.
  */
 export async function getBankingOverview(asOfDate?: string): Promise<BankingOverviewResult> {
-  const [trialBalance, recentRows, reconciliations, sunsetRows] = await Promise.all([
-    getTrialBalance(undefined, undefined, undefined, asOfDate),
-    db
-      .select({
-        id: journalLines.id,
-        entryNumber: journalEntries.entryNumber,
-        entryDate: journalEntries.entryDate,
-        period: journalEntries.period,
-        accountCode: chartAccounts.code,
-        accountName: chartAccounts.name,
-        description: journalEntries.description,
-        debit: sql<string>`COALESCE(${journalLines.debit}, '0')`,
-        credit: sql<string>`COALESCE(${journalLines.credit}, '0')`,
-        sourceModule: journalEntries.sourceModule,
-      })
-      .from(journalLines)
-      .innerJoin(journalEntries, eq(journalLines.journalEntryId, journalEntries.id))
-      .innerJoin(chartAccounts, eq(journalLines.accountId, chartAccounts.id))
-      .where(
-        and(
-          eq(journalEntries.status, 'posted'),
-          inArray(chartAccounts.code, ['1010', '1020', '1030', '1250']),
-          ...(asOfDate ? [sql`${journalEntries.entryDate} <= ${asOfDate}`] : []),
-        ),
-      )
-      .orderBy(desc(journalEntries.entryDate), desc(journalEntries.createdAt))
-      .limit(15),
-    db
-      .select()
-      .from(bankReconciliations)
-      .orderBy(desc(bankReconciliations.period), asc(bankReconciliations.accountCode))
-      .limit(50)
-      .catch(() => [] as BankReconciliation[]),
-    db
-      .select({
-        id: distributionSettings.id,
-        rateValue: distributionSettings.rateValue,
-        effectiveFrom: distributionSettings.effectiveFrom,
-      })
-      .from(distributionSettings)
-      .where(
-        and(
-          eq(distributionSettings.rateKey, 'pmg_share'),
-          sql`${distributionSettings.effectiveFrom} >= '2027-03-01'`,
-          sql`${distributionSettings.rateValue}::numeric = 0`,
-        ),
-      )
-      .limit(1)
-      .catch(() => []),
-  ]);
+  const [trialBalance, recentRows, recentReconciliations, openDraftRows, sunsetRows] =
+    await Promise.all([
+      getTrialBalance(undefined, undefined, undefined, asOfDate),
+      db
+        .select({
+          id: journalLines.id,
+          entryNumber: journalEntries.entryNumber,
+          entryDate: journalEntries.entryDate,
+          period: journalEntries.period,
+          accountCode: chartAccounts.code,
+          accountName: chartAccounts.name,
+          description: journalEntries.description,
+          debit: sql<string>`COALESCE(${journalLines.debit}, '0')`,
+          credit: sql<string>`COALESCE(${journalLines.credit}, '0')`,
+          sourceModule: journalEntries.sourceModule,
+        })
+        .from(journalLines)
+        .innerJoin(journalEntries, eq(journalLines.journalEntryId, journalEntries.id))
+        .innerJoin(chartAccounts, eq(journalLines.accountId, chartAccounts.id))
+        .where(
+          and(
+            eq(journalEntries.status, 'posted'),
+            inArray(chartAccounts.code, ['1010', '1020', '1030', '1250']),
+            ...(asOfDate ? [sql`${journalEntries.entryDate} <= ${asOfDate}`] : []),
+          ),
+        )
+        .orderBy(desc(journalEntries.entryDate), desc(journalEntries.createdAt))
+        .limit(15),
+      db
+        .select()
+        .from(bankReconciliations)
+        .orderBy(desc(bankReconciliations.period), asc(bankReconciliations.accountCode))
+        .limit(50)
+        .catch(() => [] as BankReconciliation[]),
+      db
+        .select()
+        .from(bankReconciliations)
+        .where(ne(bankReconciliations.status, 'reconciled'))
+        .orderBy(desc(bankReconciliations.period), asc(bankReconciliations.accountCode))
+        .catch(() => [] as BankReconciliation[]),
+      db
+        .select({
+          id: distributionSettings.id,
+          rateValue: distributionSettings.rateValue,
+          effectiveFrom: distributionSettings.effectiveFrom,
+        })
+        .from(distributionSettings)
+        .where(
+          and(
+            eq(distributionSettings.rateKey, 'pmg_share'),
+            sql`${distributionSettings.effectiveFrom} >= '2027-03-01'`,
+            sql`${distributionSettings.rateValue}::numeric = 0`,
+          ),
+        )
+        .limit(1)
+        .catch(() => []),
+    ]);
+
+  const seenReconIds = new Set<string>();
+  const reconciliations: BankReconciliation[] = [];
+  for (const row of [...openDraftRows, ...recentReconciliations]) {
+    if (!seenReconIds.has(row.id)) {
+      seenReconIds.add(row.id);
+      reconciliations.push(row);
+    }
+  }
+  reconciliations.sort(
+    (a, b) => b.period.localeCompare(a.period) || a.accountCode.localeCompare(b.accountCode),
+  );
 
   const byCode = new Map(trialBalance.map((r) => [r.accountCode, r]));
   const chequeBalance = byCode.get('1010')?.balance ?? 0;
@@ -182,8 +203,10 @@ export async function upsertBankReconciliation(data: {
   variance: number;
   adjustmentJournalId?: string | null;
   status: 'reconciled' | 'variance';
+  draftAllocations?: BankReconciliationAllocationLine[];
   notes?: string | null;
   reconciledBy?: string | null;
+  rejectIfReconciled?: boolean;
 }): Promise<BankReconciliation> {
   const now = new Date();
   const [row] = await db
@@ -197,6 +220,7 @@ export async function upsertBankReconciliation(data: {
       variance: data.variance.toFixed(2),
       adjustmentJournalId: data.adjustmentJournalId ?? null,
       status: data.status,
+      draftAllocations: data.draftAllocations ?? [],
       notes: data.notes ?? null,
       reconciledBy: data.reconciledBy ?? null,
       reconciledAt: now,
@@ -204,6 +228,9 @@ export async function upsertBankReconciliation(data: {
     })
     .onConflictDoUpdate({
       target: [bankReconciliations.period, bankReconciliations.accountCode],
+      ...(data.rejectIfReconciled
+        ? { setWhere: ne(bankReconciliations.status, 'reconciled') }
+        : {}),
       set: {
         statementDate: data.statementDate,
         statementBalance: data.statementBalance.toFixed(2),
@@ -211,6 +238,7 @@ export async function upsertBankReconciliation(data: {
         variance: data.variance.toFixed(2),
         adjustmentJournalId: data.adjustmentJournalId ?? null,
         status: data.status,
+        draftAllocations: data.draftAllocations ?? [],
         notes: data.notes ?? null,
         reconciledBy: data.reconciledBy ?? null,
         reconciledAt: now,
@@ -219,5 +247,11 @@ export async function upsertBankReconciliation(data: {
     })
     .returning();
 
-  return row!;
+  if (!row) {
+    throw new Error(
+      `Reconciliation for ${data.accountCode} (${data.period}) is already finalized and cannot be overwritten by a draft.`,
+    );
+  }
+
+  return row;
 }

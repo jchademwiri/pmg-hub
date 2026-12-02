@@ -505,6 +505,13 @@
       "when": 1796191221159,
       "tag": "0071_lumpy_bruce_banner",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796199566189,
+      "tag": "0072_cold_bastion",
+      "breakpoints": true
     }
   ]
 }
