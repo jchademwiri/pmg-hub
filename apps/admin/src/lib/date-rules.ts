@@ -1,6 +1,10 @@
 import 'server-only';
-import { getSnapshotByPeriod } from '@pmg/db';
+import { getPeriodRecord, getSnapshotByPeriod } from '@pmg/db';
 import { fmtMonthYear, getSASTParts } from '@/lib/format';
+
+function isRecordClosedOrLocked(status?: string | null): boolean {
+  return status === 'closed' || status === 'locked';
+}
 
 export async function getMinAllowedDate(): Promise<string> {
   const { year, month, day } = getSASTParts();
@@ -11,9 +15,12 @@ export async function getMinAllowedDate(): Promise<string> {
 
   const prevDate = new Date(year, month - 1, 1);
   const prevPeriod = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
-  const snapshot = await getSnapshotByPeriod(prevPeriod);
+  const [snapshot, periodRecord] = await Promise.all([
+    getSnapshotByPeriod(prevPeriod),
+    getPeriodRecord(prevPeriod),
+  ]);
 
-  if (snapshot) return currentMonthStart;
+  if (snapshot || isRecordClosedOrLocked(periodRecord?.status)) return currentMonthStart;
 
   return `${prevPeriod}-01`;
 }
@@ -26,15 +33,21 @@ export async function isPeriodClosed(date: string): Promise<boolean> {
   // Future periods are always open
   if (period > currentPeriod) return false;
 
-  if (period === currentPeriod) return false;
+  if (period === currentPeriod) {
+    const periodRecord = await getPeriodRecord(period);
+    return isRecordClosedOrLocked(periodRecord?.status);
+  }
 
   const prevDate = new Date(year, month - 1, 1);
   const prevPeriod = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
 
   if (period < prevPeriod) return true;
 
-  const snapshot = await getSnapshotByPeriod(period);
-  if (snapshot) return true;
+  const [snapshot, periodRecord] = await Promise.all([
+    getSnapshotByPeriod(period),
+    getPeriodRecord(period),
+  ]);
+  if (snapshot || isRecordClosedOrLocked(periodRecord?.status)) return true;
 
   if (day > 5) return true;
 

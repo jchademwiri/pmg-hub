@@ -116,6 +116,7 @@ export {
   getUnpostedExpensesReconciliation,
   getGeneralLedger,
   getAccountingOverview,
+  getPeriodRecord,
   ensureOpenPeriod,
   closePeriod,
   lockPeriod,
@@ -125,6 +126,7 @@ export {
   getLedgerMonthlySummaries,
 } from './queries/accounting';
 export type {
+  PeriodRecord,
   TrialBalanceRow,
   ProfitAndLossRow,
   AccountDivisionBreakdown,

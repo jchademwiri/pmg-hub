@@ -9,7 +9,7 @@
     },
     {
       "path": "/api/cron/close-month",
-      "schedule": "0 0 6 * *"
+      "schedule": "0 4 1-15 * *"
     },
     {
       "path": "/api/cron/database-backup",
