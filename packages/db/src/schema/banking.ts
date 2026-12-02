@@ -9,8 +9,18 @@ import {
   pgEnum,
   index,
   uniqueIndex,
+  jsonb,
 } from 'drizzle-orm/pg-core';
 import { journalEntries } from './accounting';
+
+export interface BankReconciliationAllocationLine {
+  id: string;
+  accountCode: string;
+  amount: number;
+  direction: 'outflow' | 'inflow';
+  description: string;
+  expenseCategory?: string;
+}
 
 // ── Enums ─────────────────────────────────────────────────────────────────────
 
@@ -45,6 +55,11 @@ export const bankReconciliations = pgTable(
       onDelete: 'set null',
     }),
     status: bankReconciliationStatusEnum('status').notNull().default('reconciled'),
+    /** Saved in-progress split allocation lines before finalizing reconciliation */
+    draftAllocations: jsonb('draft_allocations')
+      .$type<BankReconciliationAllocationLine[]>()
+      .default([])
+      .notNull(),
     notes: text('notes'),
     reconciledBy: text('reconciled_by'),
     reconciledAt: timestamp('reconciled_at', { withTimezone: true }).defaultNow().notNull(),

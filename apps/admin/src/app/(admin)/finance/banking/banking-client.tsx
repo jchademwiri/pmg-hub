@@ -41,13 +41,13 @@ import {
 } from '@/components/ui/dialog';
 import { CashTransferDialog } from '@/components/finance/cash-transfer-dialog';
 import {
-  reconcileBankAccount,
-  recordOwnerWithdrawal,
-  recordQuickBankEntry,
-} from '@/actions/finance/banking';
+  BankReconciliationDialog,
+  type AllocationAccountOption,
+} from '@/components/finance/bank-reconciliation-dialog';
+import { recordOwnerWithdrawal, recordQuickBankEntry } from '@/actions/finance/banking';
 import { recordQuarterlyDistribution } from '@/actions/finance/governance';
 import { formatZAR, fmtDate, fmtMonthYear } from '@/lib/format';
-import type { GovernanceOverviewResult } from '@pmg/db';
+import type { BankReconciliationAllocationLine, GovernanceOverviewResult } from '@pmg/db';
 
 interface ReconciliationRow {
   id: string;
@@ -58,6 +58,7 @@ interface ReconciliationRow {
   bookBalance: number;
   variance: number;
   status: string;
+  draftAllocations?: BankReconciliationAllocationLine[];
   notes: string | null;
 }
 
@@ -89,6 +90,7 @@ interface BankingClientProps {
     isFy2027OpeningReconciled: boolean;
   };
   liquidAccounts: Array<{ id: string; code: string; name: string; balance?: number }>;
+  allocationAccounts?: AllocationAccountOption[];
   governance: GovernanceOverviewResult;
   fyLabel: string;
   today: string;
@@ -103,6 +105,7 @@ const ACCOUNT_LABELS: Record<string, string> = {
 export function BankingClient({
   overview,
   liquidAccounts,
+  allocationAccounts = [],
   governance,
   fyLabel,
   today,
@@ -112,6 +115,7 @@ export function BankingClient({
 
   // Dialog states
   const [reconcileOpen, setReconcileOpen] = React.useState(false);
+  const [resumingRec, setResumingRec] = React.useState<ReconciliationRow | null>(null);
   const [withdrawalOpen, setWithdrawalOpen] = React.useState(false);
   const [payoutOpen, setPayoutOpen] = React.useState(false);
   const [quickEntryMode, setQuickEntryMode] = React.useState<'bank_fee' | 'interest' | null>(null);
@@ -301,14 +305,21 @@ export function BankingClient({
     });
   }
 
-  // Reconcile form
-  const [recAccount, setRecAccount] = React.useState<'1010' | '1020' | '1030'>('1010');
-  const [recPeriod, setRecPeriod] = React.useState(today.slice(0, 7));
-  const [recDate, setRecDate] = React.useState(today);
-  const [recStatementBal, setRecStatementBal] = React.useState('');
-  const [recPostAdj, setRecPostAdj] = React.useState(true);
-  const [recContra, setRecContra] = React.useState<'5110' | '4030' | '1250' | '3010'>('5110');
-  const [recNotes, setRecNotes] = React.useState('');
+  // In-progress (variance) reconciliations & helpers
+  const openReconciliations = React.useMemo(
+    () => overview.reconciliations.filter((r) => r.status !== 'reconciled'),
+    [overview.reconciliations],
+  );
+
+  function openNewReconcile() {
+    setResumingRec(null);
+    setReconcileOpen(true);
+  }
+
+  function openResumeReconcile(rec: ReconciliationRow) {
+    setResumingRec(rec);
+    setReconcileOpen(true);
+  }
 
   // Owner withdrawal form
   const [wdMode, setWdMode] = React.useState<'director_loan' | 'loan_repayment' | 'salary_advance'>(
@@ -340,53 +351,6 @@ export function BankingClient({
   const [qeDate, setQeDate] = React.useState(today);
   const [qeAmount, setQeAmount] = React.useState('');
   const [qeDesc, setQeDesc] = React.useState('');
-
-  const currentBookForRec =
-    recAccount === '1010'
-      ? overview.chequeBalance
-      : recAccount === '1020'
-        ? overview.savingsBalance
-        : overview.taxReserveBalance;
-  const parsedRecStatement = recStatementBal.trim() === '' ? null : parseFloat(recStatementBal);
-  const previewVariance =
-    parsedRecStatement !== null && !isNaN(parsedRecStatement)
-      ? Number((parsedRecStatement - currentBookForRec).toFixed(2))
-      : null;
-
-  function handleReconcileSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (parsedRecStatement === null || isNaN(parsedRecStatement)) {
-      toast.error('Enter the closing balance from your bank statement.');
-      return;
-    }
-
-    startTransition(async () => {
-      const res = await reconcileBankAccount({
-        period: recPeriod,
-        accountCode: recAccount,
-        statementDate: recDate,
-        statementBalance: parsedRecStatement,
-        postAdjustment: recPostAdj,
-        contraCode: recContra,
-        notes: recNotes,
-      });
-
-      if (res.error) {
-        toast.error(res.error);
-        return;
-      }
-
-      toast.success(
-        res.status === 'reconciled'
-          ? `${ACCOUNT_LABELS[recAccount]} reconciled for ${fmtMonthYear(recPeriod)}!`
-          : `Reconciliation saved with variance (${formatZAR(res.variance ?? 0)}).`,
-      );
-      setReconcileOpen(false);
-      setRecStatementBal('');
-      setRecNotes('');
-      router.refresh();
-    });
-  }
 
   function handleWithdrawalSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -471,7 +435,7 @@ export function BankingClient({
       {/* Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={() => setReconcileOpen(true)} className="gap-1.5">
+          <Button size="sm" onClick={openNewReconcile} className="gap-1.5">
             <Scale className="h-3.5 w-3.5" />
             Reconcile Bank
           </Button>
@@ -517,6 +481,50 @@ export function BankingClient({
           Transfer Cash
         </Button>
       </div>
+
+      {/* In-Progress Reconciliations Banner */}
+      {openReconciliations.length > 0 && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-2.5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-amber-900 dark:text-amber-200">
+            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+            <span>In-Progress Bank Reconciliations ({openReconciliations.length})</span>
+          </div>
+          <div className="divide-y divide-amber-500/20">
+            {openReconciliations.map((rec) => {
+              const savedCount = rec.draftAllocations?.length ?? 0;
+              return (
+                <div
+                  key={rec.id}
+                  className="py-2 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <span className="font-semibold">
+                      {fmtMonthYear(rec.period)} ·{' '}
+                      {ACCOUNT_LABELS[rec.accountCode] ?? rec.accountCode}
+                    </span>{' '}
+                    <span className="text-muted-foreground">
+                      (Statement {fmtDate(rec.statementDate)}: {formatZAR(rec.statementBalance)} vs
+                      Book {formatZAR(rec.bookBalance)} · Variance{' '}
+                      <strong className="text-amber-700 dark:text-amber-300">
+                        {formatZAR(rec.variance)}
+                      </strong>
+                      {savedCount > 0 ? ` · ${savedCount} saved draft line(s)` : ''})
+                    </span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openResumeReconcile(rec)}
+                    className="h-7 text-xs border-amber-500/50 bg-background hover:bg-amber-500/10"
+                  >
+                    Resume Reconciliation
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* True Spendable Cash + Bank Balances Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -841,6 +849,16 @@ export function BankingClient({
                         </p>
                       )}
                     </div>
+                    {!isOk && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openResumeReconcile(rec)}
+                        className="h-7 px-2.5 text-xs shrink-0 ml-3"
+                      >
+                        Resume
+                      </Button>
+                    )}
                   </div>
                 );
               })}
@@ -906,151 +924,23 @@ export function BankingClient({
         </div>
       </div>
 
-      {/* Reconcile Bank Dialog */}
-      <Dialog open={reconcileOpen} onOpenChange={setReconcileOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <form onSubmit={handleReconcileSubmit}>
-            <DialogHeader>
-              <DialogTitle>Reconcile Bank Account</DialogTitle>
-              <DialogDescription>
-                Compare your physical bank statement balance against the General Ledger book
-                balance.
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="grid gap-4 py-4">
-              <div className="grid grid-cols-2 gap-3">
-                <Field>
-                  <FieldLabel htmlFor="rec-account">Bank Account</FieldLabel>
-                  <Select
-                    value={recAccount}
-                    onValueChange={(v) => setRecAccount(v as '1010' | '1020' | '1030')}
-                  >
-                    <SelectTrigger id="rec-account">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="1010">1010 · Cheque Account</SelectItem>
-                      <SelectItem value="1020">1020 · Savings Account</SelectItem>
-                      <SelectItem value="1030">1030 · Tax Reserve</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="rec-period">Period</FieldLabel>
-                  <Input
-                    id="rec-period"
-                    type="month"
-                    value={recPeriod}
-                    onChange={(e) => setRecPeriod(e.target.value)}
-                    required
-                  />
-                </Field>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <Field>
-                  <FieldLabel htmlFor="rec-date">Statement Date</FieldLabel>
-                  <Input
-                    id="rec-date"
-                    type="date"
-                    value={recDate}
-                    onChange={(e) => setRecDate(e.target.value)}
-                    required
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="rec-balance">Statement Balance (R)</FieldLabel>
-                  <Input
-                    id="rec-balance"
-                    type="number"
-                    step="0.01"
-                    value={recStatementBal}
-                    onChange={(e) => setRecStatementBal(e.target.value)}
-                    placeholder="0.00"
-                    required
-                  />
-                </Field>
-              </div>
-
-              <div className="rounded-lg border bg-muted/40 p-3 text-xs space-y-1">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Current GL Book Balance:</span>
-                  <span className="font-semibold tabular-nums">{formatZAR(currentBookForRec)}</span>
-                </div>
-                {previewVariance !== null && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Variance (Statement − Book):</span>
-                    <span
-                      className={`font-semibold tabular-nums ${
-                        Math.abs(previewVariance) < 0.01 ? 'text-emerald-600' : 'text-amber-600'
-                      }`}
-                    >
-                      {Math.abs(previewVariance) < 0.01
-                        ? 'R0.00 (Exact match)'
-                        : formatZAR(previewVariance)}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {previewVariance !== null && Math.abs(previewVariance) >= 0.01 && (
-                <div className="rounded-lg border p-3 space-y-3">
-                  <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={recPostAdj}
-                      onChange={(e) => setRecPostAdj(e.target.checked)}
-                      className="size-4 rounded border-input accent-primary"
-                    />
-                    Post balancing journal entry to clear variance
-                  </label>
-
-                  {recPostAdj && (
-                    <Field>
-                      <FieldLabel htmlFor="rec-contra">Contra Account</FieldLabel>
-                      <Select
-                        value={recContra}
-                        onValueChange={(v) => setRecContra(v as '5110' | '4030' | '1250' | '3010')}
-                      >
-                        <SelectTrigger id="rec-contra">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="5110">5110 · Bank Charges</SelectItem>
-                          <SelectItem value="4030">4030 · Interest Income</SelectItem>
-                          <SelectItem value="1250">1250 · Director&apos;s Loan Account</SelectItem>
-                          <SelectItem value="3010">3010 · Owner&apos;s Capital</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                  )}
-                </div>
-              )}
-
-              <Field>
-                <FieldLabel htmlFor="rec-notes">Notes (optional)</FieldLabel>
-                <Textarea
-                  id="rec-notes"
-                  rows={2}
-                  value={recNotes}
-                  onChange={(e) => setRecNotes(e.target.value)}
-                  placeholder="e.g. Matched against FNB PDF statement #12"
-                />
-              </Field>
-            </div>
-
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setReconcileOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={isPending}>
-                {isPending ? 'Saving…' : 'Save Reconciliation'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* Guided Split-Allocation Reconcile Dialog */}
+      <BankReconciliationDialog
+        open={reconcileOpen}
+        onOpenChange={(next) => {
+          setReconcileOpen(next);
+          if (!next) setResumingRec(null);
+        }}
+        initialRecord={resumingRec}
+        overviewBalances={{
+          '1010': overview.chequeBalance,
+          '1020': overview.savingsBalance,
+          '1030': overview.taxReserveBalance,
+        }}
+        allocationAccounts={allocationAccounts}
+        today={today}
+        onCompleted={() => router.refresh()}
+      />
 
       {/* Owner Withdrawal / Loan Dialog */}
       <Dialog open={withdrawalOpen} onOpenChange={setWithdrawalOpen}>
