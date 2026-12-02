@@ -11,7 +11,7 @@ export const invitations = pgTable('invitations', {
   // Better Auth auto-creates the `user` table via its Drizzle adapter.
   // The FK constraint to user.id is enforced in the migration SQL directly
   // to avoid a circular dependency with the Better Auth-managed schema.
-  invitedBy: uuid('invited_by').notNull(),
+  invitedBy: text('invited_by').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 

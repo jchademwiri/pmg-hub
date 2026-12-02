@@ -101,6 +101,6 @@ describe('getSnapshotArSummary', () => {
 
     const result = await getSnapshotArSummary('2026-06');
 
-    expect(result).toEqual({ error: 'connection lost' });
+    expect(result).toEqual({ error: 'Failed to load AR summary.' });
   });
 });

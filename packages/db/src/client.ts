@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import * as schema from './schema/index';
 import { getEnv } from './env';
 
-let _db: ReturnType<typeof drizzle> | null = null;
+let _db: ReturnType<typeof drizzle<typeof schema>> | null = null;
 
 /**
  * Returns the shared Drizzle ORM database instance.
@@ -38,7 +38,7 @@ export function getDb() {
 }
 
 /** @deprecated use getDb() instead */
-export const db = new Proxy({} as ReturnType<typeof drizzle>, {
+export const db = new Proxy({} as ReturnType<typeof drizzle<typeof schema>>, {
   get(_target, prop) {
     return (getDb() as any)[prop];
   },

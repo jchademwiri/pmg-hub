@@ -5,7 +5,9 @@ import Layout from '@/layouts/Layout.astro';
 export const prerender = true;
 
 export async function getStaticPaths() {
-  const posts = await getCollection('blog');
+  const posts = await getCollection('blog', ({ data }) => {
+    return import.meta.env.PROD ? !data.draft : true;
+  });
   return posts.map((post) => ({
     params: { slug: post.id },
     props: { post },
@@ -16,7 +18,7 @@ const { post } = Astro.props;
 const { Content, headings } = await render(post);
 const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
 
-const SITE_URL = 'https://www.tenderedgesolutions.co.za';
+const SITE_URL = 'https://tenderedgesolutions.co.za';
 const currentURL = `${SITE_URL}/blog/${post.id}`;
 const canonicalURL = post.data.canonicalUrl || currentURL;
 

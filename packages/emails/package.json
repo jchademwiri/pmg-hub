@@ -6,6 +6,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "check-types": "tsc --noEmit",
     "email:dev": "email dev --dir src/templates --port 3010"
   },
   "dependencies": {
@@ -14,6 +15,7 @@
   },
   "devDependencies": {
     "@pmg/typescript-config": "workspace:*",
+    "@types/node": "^22.15.3",
     "@react-email/ui": "6.11.17",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

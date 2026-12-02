@@ -1,7 +1,6 @@
 import * as React from 'react';
-import { getPortalSessionOrRedirect } from '@/lib/portal-session';
+import { getScopedPortalDb } from '@/lib/portal-session';
 import {
-  getDb,
   invoices,
   quotations,
   paymentAllocations,
@@ -36,55 +35,71 @@ function formatDate(d: string) {
 }
 
 export default async function DashboardPage() {
-  const { client } = await getPortalSessionOrRedirect();
-  const db = getDb();
+  const { client, run } = await getScopedPortalDb();
 
-  // Fetch invoices, quotes, active projects, and compliance documents in parallel
-  const [allInvoices, allQuotes, activeProjects, complianceDocs] = await Promise.all([
-    db
-      .select()
-      .from(invoices)
-      .where(
-        and(
-          eq(invoices.clientId, client.id),
-          ne(invoices.status, 'draft'),
-          ne(invoices.status, 'void'),
-        ),
-      )
-      .orderBy(desc(invoices.invoiceDate)),
-    db
-      .select()
-      .from(quotations)
-      .where(and(eq(quotations.clientId, client.id), ne(quotations.status, 'draft')))
-      .orderBy(desc(quotations.quoteDate)),
-    db
-      .select()
-      .from(projectScheduleEntries)
-      .where(
-        and(
-          eq(projectScheduleEntries.clientId, client.id),
-          inArray(projectScheduleEntries.status, ['planned', 'in_progress']),
-        ),
-      )
-      .orderBy(desc(projectScheduleEntries.updatedAt)),
-    db.select().from(complianceDocuments).where(eq(complianceDocuments.clientId, client.id)),
-  ]);
+  const { allInvoices, allQuotes, activeProjects, complianceDocs, allocations, creditApps } =
+    await run(async (db) => {
+      const [invRows, quoteRows, projRows, compRows] = await Promise.all([
+        db
+          .select()
+          .from(invoices)
+          .where(
+            and(
+              eq(invoices.clientId, client.id),
+              ne(invoices.status, 'draft'),
+              ne(invoices.status, 'void'),
+            ),
+          )
+          .orderBy(desc(invoices.invoiceDate))
+          .limit(500),
+        db
+          .select()
+          .from(quotations)
+          .where(and(eq(quotations.clientId, client.id), ne(quotations.status, 'draft')))
+          .orderBy(desc(quotations.quoteDate))
+          .limit(500),
+        db
+          .select()
+          .from(projectScheduleEntries)
+          .where(
+            and(
+              eq(projectScheduleEntries.clientId, client.id),
+              inArray(projectScheduleEntries.status, ['planned', 'in_progress']),
+            ),
+          )
+          .orderBy(desc(projectScheduleEntries.updatedAt))
+          .limit(100),
+        db
+          .select()
+          .from(complianceDocuments)
+          .where(eq(complianceDocuments.clientId, client.id))
+          .limit(200),
+      ]);
 
-  // Fetch payment allocations and credit applications for these invoices to calculate exact paid/due balances
-  const invoiceIds = allInvoices.map((inv) => inv.id);
-  const [allocations, creditApps] =
-    invoiceIds.length > 0
-      ? await Promise.all([
-          db
-            .select()
-            .from(paymentAllocations)
-            .where(inArray(paymentAllocations.invoiceId, invoiceIds)),
-          db
-            .select()
-            .from(creditApplications)
-            .where(inArray(creditApplications.invoiceId, invoiceIds)),
-        ])
-      : [[], []];
+      const invoiceIds = invRows.map((inv) => inv.id);
+      const [allocRows, creditRows] =
+        invoiceIds.length > 0
+          ? await Promise.all([
+              db
+                .select()
+                .from(paymentAllocations)
+                .where(inArray(paymentAllocations.invoiceId, invoiceIds)),
+              db
+                .select()
+                .from(creditApplications)
+                .where(inArray(creditApplications.invoiceId, invoiceIds)),
+            ])
+          : [[], []];
+
+      return {
+        allInvoices: invRows,
+        allQuotes: quoteRows,
+        activeProjects: projRows,
+        complianceDocs: compRows,
+        allocations: allocRows,
+        creditApps: creditRows,
+      };
+    });
 
   const allocationMap = new Map<string, number>();
   allocations.forEach((alloc) => {

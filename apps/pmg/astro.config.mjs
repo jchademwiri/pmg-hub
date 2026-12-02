@@ -38,7 +38,12 @@ export default defineConfig({
   integrations: [
     partytown({ config: { forward: ['dataLayer.push'] } }),
     sitemap({
-      customPages: ['https://playhousemedia.co.za/'],
+      customPages: [
+        'https://playhousemedia.co.za/',
+        'https://playhousemedia.co.za/blog',
+        'https://playhousemedia.co.za/privacy',
+        'https://playhousemedia.co.za/terms',
+      ],
     }),
   ],
 

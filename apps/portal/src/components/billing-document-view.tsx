@@ -96,7 +96,10 @@ export function BillingDocumentView({
               <p className="text-xs text-muted-foreground print:text-black/60 leading-relaxed mt-2">
                 {division ? division.name : 'Playhouse Media Group (Pty) Ltd'}
                 <br />
-                {divSettings?.salesRepEmail || 'billing@playhousemedia.co.za'}
+                {divSettings?.salesRepEmail ||
+                  (division?.name?.toLowerCase().includes('tender')
+                    ? 'tenders@tenderedgesolutions.co.za'
+                    : 'billing@playhousemedia.co.za')}
                 <br />
                 {divSettings?.salesRepPhone && (
                   <span>
@@ -170,28 +173,38 @@ export function BillingDocumentView({
               <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/70 print:text-black/50 mb-2 w-full text-left sm:text-right">
                 Payment Info (EFT)
               </p>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground print:text-black/70 w-full max-w-xs">
-                <span className="text-left sm:text-right">Bank:</span>
-                <span className="font-semibold text-white print:text-black text-right">
-                  {divSettings?.bankName || 'Standard Bank'}
-                </span>
-                <span className="text-left sm:text-right">Account Name:</span>
-                <span className="font-semibold text-white print:text-black text-right">
-                  {divSettings?.bankAccountName || 'Playhouse Media Group'}
-                </span>
-                <span className="text-left sm:text-right">Account Number:</span>
-                <span className="font-semibold text-white print:text-black text-right">
-                  {divSettings?.bankAccountNumber || '10123456789'}
-                </span>
-                <span className="text-left sm:text-right">Branch Code:</span>
-                <span className="font-semibold text-white print:text-black text-right">
-                  {divSettings?.bankBranchCode || '051001'}
-                </span>
-                <span className="text-left sm:text-right">Reference:</span>
-                <span className="font-semibold text-blue-400 print:text-black text-right">
-                  {document.documentNumber}
-                </span>
-              </div>
+              {divSettings?.bankName && divSettings?.bankAccountNumber ? (
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground print:text-black/70 w-full max-w-xs">
+                  <span className="text-left sm:text-right">Bank:</span>
+                  <span className="font-semibold text-white print:text-black text-right">
+                    {divSettings.bankName}
+                  </span>
+                  <span className="text-left sm:text-right">Account Name:</span>
+                  <span className="font-semibold text-white print:text-black text-right">
+                    {divSettings.bankAccountName || division?.name || '—'}
+                  </span>
+                  <span className="text-left sm:text-right">Account Number:</span>
+                  <span className="font-semibold text-white print:text-black text-right">
+                    {divSettings.bankAccountNumber}
+                  </span>
+                  {divSettings.bankBranchCode && (
+                    <>
+                      <span className="text-left sm:text-right">Branch Code:</span>
+                      <span className="font-semibold text-white print:text-black text-right">
+                        {divSettings.bankBranchCode}
+                      </span>
+                    </>
+                  )}
+                  <span className="text-left sm:text-right">Reference:</span>
+                  <span className="font-semibold text-blue-400 print:text-black text-right">
+                    {document.documentNumber}
+                  </span>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground print:text-black/70 sm:text-right">
+                  Please contact accounts for EFT banking details (Ref: {document.documentNumber}).
+                </p>
+              )}
             </div>
           </div>
 

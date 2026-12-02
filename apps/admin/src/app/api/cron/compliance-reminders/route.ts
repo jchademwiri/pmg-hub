@@ -1,34 +1,30 @@
 import { NextResponse } from 'next/server';
-import { getUpcomingExpirationsForReminders, db, clients, eq } from '@pmg/db';
+import { getUpcomingExpirationsForReminders, getDb, clients, eq, addDays } from '@pmg/db';
 import {
   createEmailClient,
   ComplianceReminderEmail,
   DEFAULT_REPLY_TO,
   resolveResendApiKey,
   resolveDefaultFromEmail,
-  resolveFromEmail,
 } from '@pmg/emails';
 import React from 'react';
 import { getPortalBaseUrl } from '@/lib/portal-url';
-import { addDays } from '@pmg/db';
-
 import { authorizeCronRequest } from '@/lib/cron-auth';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
+export const maxDuration = 300;
 
 export async function GET(req: Request) {
-  // 1. Validate Cron Secret
   const unauthorized = authorizeCronRequest(req);
   if (unauthorized) return unauthorized;
 
   try {
-    // 2. Fetch upcoming expirations bounded by yesterday and 60 days in the future
+    const db = getDb();
     const allDocuments = await getUpcomingExpirationsForReminders();
 
-    // Date math setup
     const today = new Date();
-    const todayStr = today.toISOString().split('T')[0];
+    const todayStr = today.toISOString().split('T')[0]!;
     const is25th = today.getDate() === 25;
     const is10th = today.getDate() === 10;
 
@@ -36,9 +32,8 @@ export async function GET(req: Request) {
     const exactly7Days = addDays(todayStr, 7);
     const yesterday = addDays(todayStr, -1);
 
-    const currentYearMonth = todayStr.substring(0, 7); // YYYY-MM
+    const currentYearMonth = todayStr.substring(0, 7);
 
-    // 3. Group by Client ID
     const grouped = new Map<string, typeof allDocuments>();
     for (const doc of allDocuments) {
       if (!grouped.has(doc.clientId)) grouped.set(doc.clientId, []);
@@ -48,7 +43,6 @@ export async function GET(req: Request) {
     const portalUrl = `${getPortalBaseUrl()}/compliance`;
     let emailsSent = 0;
 
-    // 4. Process each client
     for (const [clientId, docs] of grouped.entries()) {
       const expiringToNotify = [];
 
@@ -65,7 +59,6 @@ export async function GET(req: Request) {
         } else if (is10th && docExpYearMonth === currentYearMonth) {
           statusText = 'Expiring This Month';
         } else if (is25th) {
-          // 2-month lookahead
           const nextMonth = new Date(today);
           nextMonth.setMonth(nextMonth.getMonth() + 1);
           const nextNextMonth = new Date(today);
@@ -89,15 +82,15 @@ export async function GET(req: Request) {
         }
       }
 
-      // If this client has documents matching today's notification rules, send email
       if (expiringToNotify.length > 0) {
-        // Get client email
         const [client] = await db.select().from(clients).where(eq(clients.id, clientId)).limit(1);
         if (client && client.email && client.isActive) {
-          // Resolve standard email configuration (using root PMG since we don't fetch division billing here for brevity,
-          // or we can use default PMG config)
-          const apiKey = process.env.PMG_RESEND_API_KEY!;
-          const fromEmail = 'noreply@info.playhousemedia.co.za';
+          const apiKey = resolveResendApiKey('Playhouse Media Group');
+          const fromEmail = resolveDefaultFromEmail('Playhouse Media Group');
+          if (!apiKey) {
+            console.error('[Compliance Cron] Missing PMG Resend API key');
+            continue;
+          }
 
           const emailClient = createEmailClient({
             apiKey,
@@ -123,8 +116,11 @@ export async function GET(req: Request) {
     }
 
     return NextResponse.json({ success: true, processedClients: grouped.size, emailsSent });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Compliance Cron Error:', error);
-    return new NextResponse(`Error: ${error.message}`, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: 'Failed to process compliance reminders.' },
+      { status: 500 },
+    );
   }
 }

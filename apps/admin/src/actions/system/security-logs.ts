@@ -6,14 +6,17 @@ import {
   getPaginatedActiveSessions,
   type DateRangeOption,
 } from '@/lib/audit-log';
-import { getSessionOrRedirect } from '@/lib/auth';
+import { getSessionOrRedirect, requireRole } from '@/lib/auth';
 
 export async function fetchSignInLogsAction(params: {
   page?: number;
   pageSize?: number;
   dateRange?: DateRangeOption;
 }) {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!requireRole(session, 'super_admin')) {
+    throw new Error('Forbidden');
+  }
   return await getPaginatedSignInLogs(params);
 }
 
@@ -22,11 +25,17 @@ export async function fetchSystemAuditLogsAction(params: {
   pageSize?: number;
   dateRange?: DateRangeOption;
 }) {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!requireRole(session, 'super_admin')) {
+    throw new Error('Forbidden');
+  }
   return await getPaginatedSystemAuditLogs(params);
 }
 
 export async function fetchActiveSessionsAction(params: { page?: number; pageSize?: number }) {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!requireRole(session, 'super_admin')) {
+    throw new Error('Forbidden');
+  }
   return await getPaginatedActiveSessions(params);
 }

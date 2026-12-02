@@ -25,13 +25,17 @@ import {
 } from '@pmg/emails';
 import React from 'react';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 import { getPortalBaseUrl } from '@/lib/portal-url';
 import { ClientSchema } from './schemas';
 
 export async function createClient(formData: FormData): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const raw = Object.fromEntries(formData) as Record<string, string>;
     if (!raw.businessName?.trim()) delete raw.businessName;
     if (!raw.email?.trim()) delete raw.email;
@@ -78,9 +82,12 @@ export async function createClient(formData: FormData): Promise<{ error?: string
 }
 
 export async function updateClient(id: string, formData: FormData): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const raw = Object.fromEntries(formData) as Record<string, string>;
     if (!raw.businessName?.trim()) delete raw.businessName;
     if (!raw.email?.trim()) delete raw.email;
@@ -137,9 +144,12 @@ export async function toggleClientActive(
   id: string,
   isActive: boolean,
 ): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     await setClientActive(id, isActive);
     revalidatePath('/relationships/clients');
     return {};
@@ -150,9 +160,12 @@ export async function toggleClientActive(
 }
 
 export async function deleteClient(id: string): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     // Check for income records
     const [incomeCount] = await db
       .select({ id: income.id })
@@ -210,9 +223,12 @@ export async function deleteClient(id: string): Promise<{ error?: string }> {
 export async function sendPortalInvitation(
   clientId: string,
 ): Promise<{ error?: string; success?: boolean }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     if (!clientId) {
       return { error: 'Client ID is required.' };
     }
@@ -236,7 +252,7 @@ export async function sendPortalInvitation(
     let divisionName = 'Playhouse Media Group';
     let websiteUrl: string | undefined;
     let logoUrl: string | undefined;
-    let apiKey = process.env.PMG_RESEND_API_KEY!;
+    let apiKey = process.env.PMG_RESEND_API_KEY ?? '';
 
     if (client.divisionId) {
       const [billingConfig] = await db
@@ -301,8 +317,6 @@ export async function sendPortalInvitation(
     return { success: true };
   } catch (e: unknown) {
     console.error('sendPortalInvitation failed:', e);
-    const message =
-      e instanceof Error ? e.message : 'Failed to send portal invitation. Please try again.';
-    return { error: message };
+    return { error: 'Failed to send portal invitation. Please try again.' };
   }
 }

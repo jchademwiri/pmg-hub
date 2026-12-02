@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import { getPublishedDocuments, getActiveCategoryList } from '../lib/public-documents';
 
-const SITE_URL = 'https://www.tenderedgesolutions.co.za';
+const SITE_URL = 'https://tenderedgesolutions.co.za';
 
 function escapeXml(str: string): string {
   return str

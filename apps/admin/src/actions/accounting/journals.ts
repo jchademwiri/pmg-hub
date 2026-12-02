@@ -26,6 +26,7 @@ import {
   inArray,
 } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 
 // ── Chart of Accounts ─────────────────────────────────────────────────────────
 
@@ -43,9 +44,12 @@ const CreateAccountSchema = z.object({
 export async function createChartAccount(
   formData: FormData,
 ): Promise<{ error?: string; accountId?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const raw = {
       name: formData.get('name') as string,
       type: formData.get('type') as string,
@@ -106,9 +110,12 @@ export async function updateChartAccount(
   id: string,
   formData: FormData,
 ): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const raw = {
       name: (formData.get('name') as string) || undefined,
       description: (formData.get('description') as string) || undefined,
@@ -168,9 +175,12 @@ export async function createJournalEntry(data: {
   description: string;
   lines: { accountId: string; debit?: number; credit?: number; description?: string }[];
 }): Promise<{ error?: string; entryId?: string }> {
-  try {
-    const session = await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const parsed = CreateJournalEntrySchema.safeParse(data);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Validation error' };
@@ -243,39 +253,47 @@ export async function createJournalEntry(data: {
  * Posts a draft journal entry (changes status from draft to posted).
  */
 export async function postJournalEntry(id: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
 
-    const [entry] = await db
-      .select()
-      .from(journalEntries)
-      .where(eq(journalEntries.id, id))
-      .limit(1);
+    const outcome = await db.transaction(async (tx) => {
+      const [entry] = await tx
+        .select()
+        .from(journalEntries)
+        .where(eq(journalEntries.id, id))
+        .for('update');
 
-    if (!entry) return { error: 'Journal entry not found.' };
-    if (entry.status !== 'draft') return { error: 'Only draft entries can be posted.' };
+      if (!entry) return { error: 'Journal entry not found.' };
+      if (entry.status !== 'draft') return { error: 'Only draft entries can be posted.' };
 
-    // Verify lines balance
-    const lines = await db.select().from(journalLines).where(eq(journalLines.journalEntryId, id));
+      const lines = await tx.select().from(journalLines).where(eq(journalLines.journalEntryId, id));
 
-    const validation = validateJournalLines(lines);
-    if (!validation.valid) return { error: validation.error };
+      const validation = validateJournalLines(lines);
+      if (!validation.valid) return { error: validation.error };
 
-    // Check period is open
-    if (!(await isPeriodOpen(entry.period))) {
-      return { error: `Period ${entry.period} is closed.` };
-    }
+      if (!(await isPeriodOpen(entry.period))) {
+        return { error: `Period ${entry.period} is closed.` };
+      }
 
-    await db
-      .update(journalEntries)
-      .set({
-        status: 'posted',
-        postedAt: new Date(),
-        postedBy: entry.createdBy,
-        updatedAt: new Date(),
-      })
-      .where(eq(journalEntries.id, id));
+      await tx
+        .update(journalEntries)
+        .set({
+          status: 'posted',
+          postedAt: new Date(),
+          postedBy: session.user.id,
+          updatedAt: new Date(),
+        })
+        .where(eq(journalEntries.id, id));
+
+      return {};
+    });
+
+    if (outcome.error) return outcome;
 
     revalidatePath('/accounting/journals');
     revalidatePath('/accounting/trial-balance');
@@ -292,27 +310,30 @@ export async function postJournalEntry(id: string): Promise<{ error?: string }> 
  * Voids a journal entry (posted or draft).
  */
 export async function voidJournalEntry(id: string, reason: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const db = getDb();
 
-    const [entry] = await db
-      .select()
-      .from(journalEntries)
-      .where(eq(journalEntries.id, id))
-      .limit(1);
+    const outcome = await db.transaction(async (tx) => {
+      const [entry] = await tx
+        .select()
+        .from(journalEntries)
+        .where(eq(journalEntries.id, id))
+        .for('update');
 
-    if (!entry) return { error: 'Journal entry not found.' };
-    if (entry.status === 'void') return { error: 'Entry is already voided.' };
+      if (!entry) return { error: 'Journal entry not found.' };
+      if (entry.status === 'void') return { error: 'Entry is already voided.' };
 
-    // Prevent voiding entries in closed or locked periods
-    if (!(await isPeriodOpen(entry.period))) {
-      return {
-        error: `Period ${entry.period} is closed or locked and entries cannot be voided.`,
-      };
-    }
+      if (!(await isPeriodOpen(entry.period))) {
+        return {
+          error: `Period ${entry.period} is closed or locked and entries cannot be voided.`,
+        };
+      }
 
-    await db.transaction(async (tx) => {
       await tx
         .update(journalEntries)
         .set({
@@ -332,7 +353,11 @@ export async function voidJournalEntry(id: string, reason: string): Promise<{ er
       if (entry.sourceModule === 'governance') {
         await tx.delete(dividendPayouts).where(eq(dividendPayouts.journalEntryId, id));
       }
+
+      return { status: entry.status };
     });
+
+    if ('error' in outcome && outcome.error) return { error: outcome.error };
 
     revalidatePath('/accounting');
     revalidatePath('/accounting/journals');
@@ -340,8 +365,7 @@ export async function voidJournalEntry(id: string, reason: string): Promise<{ er
     revalidatePath('/finance/banking');
     revalidatePath('/finance/expenses');
     revalidatePath('/finance/projections');
-    // Only revalidate report pages if the entry was posted (affects balances)
-    if (entry.status === 'posted') {
+    if (outcome.status === 'posted') {
       revalidatePath('/accounting/trial-balance');
       revalidatePath('/accounting/general-ledger');
       revalidatePath('/accounting/profit-and-loss');
@@ -359,8 +383,12 @@ export async function voidJournalEntry(id: string, reason: string): Promise<{ er
  * Closes an accounting period.
  */
 export async function closeAccountingPeriod(period: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     await closePeriod(period, session.user.id);
     revalidatePath('/accounting/periods');
     revalidatePath('/accounting/journals');
@@ -375,8 +403,12 @@ export async function closeAccountingPeriod(period: string): Promise<{ error?: s
  * Locks an accounting period permanently.
  */
 export async function lockAccountingPeriod(period: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     await lockPeriod(period, session.user.id);
     revalidatePath('/accounting/periods');
     revalidatePath('/accounting/journals');
@@ -391,15 +423,24 @@ export async function lockAccountingPeriod(period: string): Promise<{ error?: st
  * Reopens a closed accounting period.
  */
 export async function reopenAccountingPeriod(period: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     await reopenPeriod(period);
     revalidatePath('/accounting/periods');
     revalidatePath('/accounting/journals');
     return {};
   } catch (err) {
     console.error('Failed to reopen period:', err);
-    return { error: 'Failed to reopen period.' };
+    return {
+      error:
+        err instanceof Error && err.message.includes('permanently locked')
+          ? err.message
+          : 'Failed to reopen period.',
+    };
   }
 }
 
@@ -463,8 +504,12 @@ export async function recordCashTransfer(data: {
   date: string;
   description: string;
 }): Promise<{ error?: string; entryId?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const { fromAccountId, toAccountId, amount, date, description } = data;
 
     if (amount <= 0) return { error: 'Transfer amount must be positive.' };
@@ -576,8 +621,12 @@ export async function postUnpostedExpensesCatchUpAction(): Promise<{
   totalAmount?: number;
   period?: string;
 }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const { postUnpostedExpensesCatchUp } = await import('@/lib/accounting/posting');
     const result = await postUnpostedExpensesCatchUp(session.user.id);
     if (result.error) return result;

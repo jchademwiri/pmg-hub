@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { getPortalSessionOrRedirect } from '@/lib/portal-session';
-import { getDb, invoices, paymentAllocations, creditApplications } from '@pmg/db';
+import { getScopedPortalDb } from '@/lib/portal-session';
+import { invoices, paymentAllocations, creditApplications } from '@pmg/db';
 import { eq, and, ne, desc, inArray } from 'drizzle-orm';
 import { Card, CardContent } from '@/components/ui/card';
 import { FileText } from 'lucide-react';
@@ -24,38 +24,40 @@ interface PageProps {
 }
 
 export default async function InvoicesPage({ searchParams }: PageProps) {
-  const { client } = await getPortalSessionOrRedirect();
+  const { client, run } = await getScopedPortalDb();
   const { status } = await searchParams;
-  const db = getDb();
 
-  // Fetch invoices (excluding drafts and voided)
-  const allInvoices = await db
-    .select()
-    .from(invoices)
-    .where(
-      and(
-        eq(invoices.clientId, client.id),
-        ne(invoices.status, 'draft'),
-        ne(invoices.status, 'void'),
-      ),
-    )
-    .orderBy(desc(invoices.invoiceDate));
+  const { allInvoices, allocations, creditApps } = await run(async (db) => {
+    const invRows = await db
+      .select()
+      .from(invoices)
+      .where(
+        and(
+          eq(invoices.clientId, client.id),
+          ne(invoices.status, 'draft'),
+          ne(invoices.status, 'void'),
+        ),
+      )
+      .orderBy(desc(invoices.invoiceDate))
+      .limit(500);
 
-  // Fetch payment allocations and credit applications for these invoices to calculate remaining balances
-  const invoiceIds = allInvoices.map((inv) => inv.id);
-  const [allocations, creditApps] =
-    invoiceIds.length > 0
-      ? await Promise.all([
-          db
-            .select()
-            .from(paymentAllocations)
-            .where(inArray(paymentAllocations.invoiceId, invoiceIds)),
-          db
-            .select()
-            .from(creditApplications)
-            .where(inArray(creditApplications.invoiceId, invoiceIds)),
-        ])
-      : [[], []];
+    const invoiceIds = invRows.map((inv) => inv.id);
+    const [allocRows, creditRows] =
+      invoiceIds.length > 0
+        ? await Promise.all([
+            db
+              .select()
+              .from(paymentAllocations)
+              .where(inArray(paymentAllocations.invoiceId, invoiceIds)),
+            db
+              .select()
+              .from(creditApplications)
+              .where(inArray(creditApplications.invoiceId, invoiceIds)),
+          ])
+        : [[], []];
+
+    return { allInvoices: invRows, allocations: allocRows, creditApps: creditRows };
+  });
 
   const allocationMap = new Map<string, number>();
   allocations.forEach((alloc) => {

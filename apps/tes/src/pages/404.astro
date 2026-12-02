@@ -1,10 +1,12 @@
 ---
 export const prerender = false;
 import Layout from '@/layouts/Layout.astro';
+
+Astro.response.status = 404;
 ---
 
 <Layout title='404 - Page Not Found | Tender Edge Solutions' robots='noindex, follow'>
-  <div class='error-content'>
+  <main class='error-content'>
     <h1 class='text-9xl font-bold text-primary'>404</h1>
     <p class='text-2xl font-semibold mb-4'>It looks like you are lost</p>
     <p class='text-muted-foreground mb-8'>The page you're looking for doesn't exist or has been moved.</p>
@@ -20,7 +22,7 @@ import Layout from '@/layouts/Layout.astro';
         WhatsApp Support
       </a>
     </div>
-  </div>
+  </main>
 </Layout>
 
 <style>

@@ -11,9 +11,170 @@ import CaseStudy from '@/components/CaseStudy.astro';
 import LeadForm from '@/components/LeadForm.astro';
 import ScrollReveal from '@/components/ScrollReveal.astro';
 import Packages from '@/components/Packages.astro';
+
+const SITE_URL = 'https://tenderedgesolutions.co.za';
+
+const servicesSchema = {
+  '@context': 'https://schema.org',
+  '@type': 'ItemList',
+  name: 'Tender Compliance Services - TenderEdge Solutions',
+  itemListElement: [
+    {
+      '@type': 'ListItem',
+      position: 1,
+      item: {
+        '@type': 'Service',
+        '@id': `${SITE_URL}/#service-csd`,
+        name: 'CSD Registration & Management',
+        description:
+          'Get registered on the Central Supplier Database and keep your profile current. We handle the full process from initial registration to annual updates.',
+        provider: { '@id': `${SITE_URL}/#business` },
+        areaServed: { '@type': 'Country', name: 'South Africa' },
+        serviceType: 'Government Supplier Registration',
+      },
+    },
+    {
+      '@type': 'ListItem',
+      position: 2,
+      item: {
+        '@type': 'Service',
+        '@id': `${SITE_URL}/#service-cidb`,
+        name: 'CIDB Grading',
+        description:
+          'Obtain your CIDB contractor grading certificate for construction and civil tenders. We manage the application, documentation, and submission.',
+        provider: { '@id': `${SITE_URL}/#business` },
+        areaServed: { '@type': 'Country', name: 'South Africa' },
+        serviceType: 'Construction Industry Grading',
+      },
+    },
+    {
+      '@type': 'ListItem',
+      position: 3,
+      item: {
+        '@type': 'Service',
+        '@id': `${SITE_URL}/#service-bbbee`,
+        name: 'B-BBEE Affidavits',
+        description:
+          'EME and QSE affidavits prepared and commissioned correctly. Valid, compliant, and ready for any tender submission.',
+        provider: { '@id': `${SITE_URL}/#business` },
+        areaServed: { '@type': 'Country', name: 'South Africa' },
+        serviceType: 'B-BBEE Compliance',
+      },
+    },
+    {
+      '@type': 'ListItem',
+      position: 4,
+      item: {
+        '@type': 'Service',
+        '@id': `${SITE_URL}/#service-coida`,
+        name: 'COIDA Registration',
+        description:
+          'Register with the Compensation Fund and obtain your Letter of Good Standing. Essential for any government tender submission.',
+        provider: { '@id': `${SITE_URL}/#business` },
+        areaServed: { '@type': 'Country', name: 'South Africa' },
+        serviceType: 'Occupational Injuries Registration',
+      },
+    },
+    {
+      '@type': 'ListItem',
+      position: 5,
+      item: {
+        '@type': 'Service',
+        '@id': `${SITE_URL}/#service-sbd`,
+        name: 'SBD Forms & Returnables',
+        description:
+          'All standard bidding documents completed accurately - SBD1, SBD4, SBD6.1, SBD8, and SBD9. No errors, no omissions.',
+        provider: { '@id': `${SITE_URL}/#business` },
+        areaServed: { '@type': 'Country', name: 'South Africa' },
+        serviceType: 'Tender Document Preparation',
+      },
+    },
+    {
+      '@type': 'ListItem',
+      position: 6,
+      item: {
+        '@type': 'Service',
+        '@id': `${SITE_URL}/#service-tender`,
+        name: 'Full Tender Compilation',
+        description:
+          'End-to-end tender document preparation. We compile, format, and package your complete submission to meet every specification.',
+        provider: { '@id': `${SITE_URL}/#business` },
+        areaServed: { '@type': 'Country', name: 'South Africa' },
+        serviceType: 'Tender Bid Preparation',
+      },
+    },
+  ],
+};
+
+const faqSchema = {
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  mainEntity: [
+    {
+      '@type': 'Question',
+      name: 'What is CSD registration and why do I need it?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: "The Central Supplier Database (CSD) is the South African government's single supplier registration system. All businesses wishing to supply goods or services to any government department must be registered on the CSD. Without a valid CSD registration, your tender bid will be automatically disqualified.",
+      },
+    },
+    {
+      '@type': 'Question',
+      name: 'How long does CSD registration take?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'CSD registration typically takes 3–5 business days when all required documents are in order. TenderEdge Solutions handles the full process and ensures your profile is correctly completed to avoid delays.',
+      },
+    },
+    {
+      '@type': 'Question',
+      name: 'What is a B-BBEE affidavit and who needs one?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: "A B-BBEE affidavit is a sworn statement confirming your business's Broad-Based Black Economic Empowerment status. Exempted Micro Enterprises (EMEs) with annual turnover under R10 million and Qualifying Small Enterprises (QSEs) with turnover under R50 million can use an affidavit instead of a full B-BBEE certificate. It is required for virtually all government tender submissions.",
+      },
+    },
+    {
+      '@type': 'Question',
+      name: 'What is CIDB grading and do I need it?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'The Construction Industry Development Board (CIDB) grades contractors for construction and civil engineering tenders. If you are bidding on any construction-related government contract, a valid CIDB grading certificate is mandatory. TenderEdge Solutions manages the full application and submission process.',
+      },
+    },
+    {
+      '@type': 'Question',
+      name: 'How much does a tender compliance package cost?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'TenderEdge Solutions offers flexible individual services and all-inclusive compliance packages tailored to your specific needs. Contact us via WhatsApp or the enquiry form for a personalised quote. Your first Tender Readiness Assessment is completely free.',
+      },
+    },
+    {
+      '@type': 'Question',
+      name: 'Do you serve businesses outside of Centurion?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'Yes. While TenderEdge Solutions is based in Centurion, Gauteng, we serve businesses across all of South Africa. All services can be completed remotely - simply send your documents via WhatsApp or email.',
+      },
+    },
+    {
+      '@type': 'Question',
+      name: 'What documents do I need to get started?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'The documents required depend on the services you need. Generally you will need your company registration documents (CIPC), ID documents for directors, proof of banking details, and any existing compliance certificates. Contact us for a free assessment and we will tell you exactly what is needed.',
+      },
+    },
+  ],
+};
 ---
 
 <Layout>
+  <Fragment slot="head">
+    <script type="application/ld+json" set:html={JSON.stringify(servicesSchema)} />
+    <script type="application/ld+json" set:html={JSON.stringify(faqSchema)} />
+  </Fragment>
   <main>
     <Hero />
     <TrustBar />

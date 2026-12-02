@@ -4,14 +4,18 @@ import {
   generateAccountingPdf,
   isAccountingReportType,
 } from '@pmg/accounting/server-accounting-pdf';
-import { getSessionOrRedirect, requireRole } from '@/lib/auth';
+import { auth, requireRole, type Session } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 300;
 
 export async function GET(req: Request, { params }: { params: Promise<{ type: string }> }) {
-  const session = await getSessionOrRedirect();
-  if (!requireRole(session, 'admin')) {
-    return new NextResponse('Forbidden', { status: 403 });
+  const session = await auth.api.getSession({ headers: req.headers });
+  if (!session?.user) {
+    return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
+  }
+  if (!requireRole(session as Session, 'admin')) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
   const { type } = await params;
@@ -45,7 +49,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ type: st
     return NextResponse.json(
       {
         error: 'Failed to generate accounting report export',
-        message: error instanceof Error ? error.message : 'Unknown error',
       },
       { status: 500 },
     );

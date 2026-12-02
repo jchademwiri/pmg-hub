@@ -7,6 +7,31 @@ const appDir = dirname(fileURLToPath(import.meta.url));
 const monorepoRoot = resolve(appDir, '../..');
 loadEnvConfig(monorepoRoot);
 
+const isDev = process.env.NODE_ENV !== 'production';
+
+const SECURITY_HEADERS = [
+  { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
+  { key: 'X-Frame-Options', value: 'DENY' },
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+  {
+    key: 'Content-Security-Policy',
+    value: [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://va.vercel-scripts.com",
+      "style-src 'self' 'unsafe-inline'",
+      "font-src 'self' data: https://fonts.gstatic.com",
+      "img-src 'self' data: blob: https:",
+      "connect-src 'self' https://vitals.vercel-insights.com",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join('; '),
+  },
+];
+
 const nextConfig: NextConfig = {
   serverExternalPackages: ['takumi-pdf', '@takumi-rs/helpers', '@takumi-rs/core'],
   outputFileTracingRoot: monorepoRoot,
@@ -43,8 +68,18 @@ const nextConfig: NextConfig = {
     ],
     serverActions: {
       bodySizeLimit: '25mb',
-      allowedOrigins: ['localhost:3000', '192.168.0.190:3000'],
+      allowedOrigins: isDev
+        ? ['admin.playhousemedia.co.za', 'localhost:3000', '192.168.0.190:3000']
+        : ['admin.playhousemedia.co.za'],
     },
+  },
+  async headers() {
+    return [
+      {
+        source: '/(.*)',
+        headers: SECURITY_HEADERS,
+      },
+    ];
   },
   async redirects() {
     return [
@@ -60,7 +95,9 @@ const nextConfig: NextConfig = {
       },
     ];
   },
-  allowedDevOrigins: ['192.168.0.190', '192.168.0.190:3000', '192.168.0.190:3001'],
+  ...(isDev
+    ? { allowedDevOrigins: ['192.168.0.190', '192.168.0.190:3000', '192.168.0.190:3001'] }
+    : {}),
 };
 
 export default nextConfig;

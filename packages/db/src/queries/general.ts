@@ -29,6 +29,8 @@ export type PeriodSummary = {
   directorRemuneration?: number;
 };
 
+const EXCLUDE_SYNTHETIC_CREDIT_SQL = sql`COALESCE(${income.description}, '') NOT LIKE 'Credit applied to%'`;
+
 /**
  * Hybrid Accrual Revenue UNION ALL subquery:
  * - Post-cutover (>= GL_CUTOVER_DATE): posted GL journal lines for chart_accounts.type = 'revenue'
@@ -107,14 +109,17 @@ export async function getTotalRevenue(period?: string): Promise<number> {
 
 export async function getTotalCashCollected(period?: string): Promise<number> {
   const { startDate, endDate } = resolvePeriodDateRange(period);
-  const whereClause =
+  const dateCond =
     startDate && endDate
-      ? sql`WHERE date::date >= ${startDate}::date AND date::date <= ${endDate}::date`
+      ? sql`date::date >= ${startDate}::date AND date::date <= ${endDate}::date`
       : startDate
-        ? sql`WHERE date::date >= ${startDate}::date`
+        ? sql`date::date >= ${startDate}::date`
         : endDate
-          ? sql`WHERE date::date <= ${endDate}::date`
-          : sql``;
+          ? sql`date::date <= ${endDate}::date`
+          : null;
+  const whereClause = dateCond
+    ? sql`WHERE ${dateCond} AND COALESCE(description, '') NOT LIKE 'Credit applied to%'`
+    : sql`WHERE COALESCE(description, '') NOT LIKE 'Credit applied to%'`;
   const result = await db.execute(sql`
     SELECT COALESCE(SUM(amount), 0) AS total
     FROM income
@@ -179,14 +184,17 @@ export async function getCashCollectedByDivision(
   period?: string,
 ): Promise<{ divisionId: string; divisionName: string; total: number }[]> {
   const { startDate, endDate } = resolvePeriodDateRange(period);
-  const whereClause =
+  const dateCond =
     startDate && endDate
-      ? sql`WHERE i.date::date >= ${startDate}::date AND i.date::date <= ${endDate}::date`
+      ? sql`i.date::date >= ${startDate}::date AND i.date::date <= ${endDate}::date`
       : startDate
-        ? sql`WHERE i.date::date >= ${startDate}::date`
+        ? sql`i.date::date >= ${startDate}::date`
         : endDate
-          ? sql`WHERE i.date::date <= ${endDate}::date`
-          : sql``;
+          ? sql`i.date::date <= ${endDate}::date`
+          : null;
+  const whereClause = dateCond
+    ? sql`WHERE ${dateCond} AND COALESCE(i.description, '') NOT LIKE 'Credit applied to%'`
+    : sql`WHERE COALESCE(i.description, '') NOT LIKE 'Credit applied to%'`;
   const result = await db.execute(sql`
     SELECT
       d.id AS "divisionId",
@@ -210,6 +218,7 @@ export async function getCashCollectedByDivision(
 export async function getExpensesByDivision(): Promise<
   { divisionId: string; divisionName: string; total: number }[]
 > {
+  // Scope to the current South African fiscal year (March 1 – Feb 28/29)
   const result: { divisionId: string; divisionName: string; total: string }[] = await db
     .select({
       divisionId: divisions.id,
@@ -218,7 +227,9 @@ export async function getExpensesByDivision(): Promise<
     })
     .from(expenses)
     .innerJoin(divisions, eq(expenses.divisionId, divisions.id))
-    .where(sql`LOWER(COALESCE(${expenses.category}, '')) <> 'director salary'`)
+    .where(
+      sql`EXTRACT(YEAR FROM (${expenses.date}::date - INTERVAL '2 months'))::int = EXTRACT(YEAR FROM (timezone('Africa/Johannesburg', now()) - INTERVAL '2 months'))::int AND LOWER(COALESCE(${expenses.category}, '')) <> 'director salary'`,
+    )
     .groupBy(divisions.id, divisions.name)
     .orderBy(desc(sql`SUM(${expenses.amount})`));
   return result.map((row) => ({
@@ -344,6 +355,7 @@ export async function getFinancialSummaryForPeriod(
       SELECT COALESCE(SUM(amount), 0) AS total
       FROM income
       WHERE date::date >= (${sql.raw(startExpr)})::date AND date::date < (${sql.raw(endExpr)})::date
+        AND COALESCE(description, '') NOT LIKE 'Credit applied to%'
     `),
     db.execute(sql`
       WITH opex AS (${operatingExpensesSubquery()})
@@ -623,7 +635,7 @@ export async function getPeriodTotals(
   const incResult = await db
     .select({ total: sql<string>`COALESCE(SUM(${income.amount}), '0')` })
     .from(income)
-    .where(sql`TO_CHAR(${income.date}, 'YYYY-MM') = ${period}`);
+    .where(and(sql`TO_CHAR(${income.date}, 'YYYY-MM') = ${period}`, EXCLUDE_SYNTHETIC_CREDIT_SQL));
   const expResult = await db
     .select({ total: sql<string>`COALESCE(SUM(${expenses.amount}), '0')` })
     .from(expenses)

@@ -51,7 +51,7 @@ export async function GET(request: Request) {
       fyEndYear,
       scope,
       todayDate,
-      employeeName: session.user.name || 'Jacob Chademwiri',
+      employeeName: session.user.name || session.user.email || 'Director',
     });
 
     const scopeSuffix = scope === 'taken' ? '-Taken' : '';

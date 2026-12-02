@@ -31,7 +31,9 @@ const mockGetDb = vi.fn().mockReturnValue(makeMockDb('planned'));
 const mockTransitionStatus = vi.fn();
 const mockRecalculateWaterfall = vi.fn();
 const mockRevalidatePath = vi.fn();
-const mockGetSession = vi.fn().mockResolvedValue({ user: { id: 'user-1' } });
+const mockGetSession = vi
+  .fn()
+  .mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } });
 
 vi.mock('@pmg/db', () => ({
   getDb: () => mockGetDb(),
@@ -58,7 +60,7 @@ async function setupEntryStatus(status: string) {
 describe('transitionProjectStatusAction — validation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetSession.mockResolvedValue({ user: { id: 'user-1' } });
+    mockGetSession.mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } });
     mockRecalculateWaterfall.mockResolvedValue(undefined);
   });
 
@@ -88,7 +90,7 @@ describe('transitionProjectStatusAction — validation', () => {
 describe('transitionProjectStatusAction — allowed transitions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetSession.mockResolvedValue({ user: { id: 'user-1' } });
+    mockGetSession.mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } });
     mockTransitionStatus.mockResolvedValue({ id: 'tender-1' });
     mockRecalculateWaterfall.mockResolvedValue(undefined);
   });
@@ -120,7 +122,7 @@ describe('transitionProjectStatusAction — allowed transitions', () => {
 describe('transitionProjectStatusAction — blocked transitions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetSession.mockResolvedValue({ user: { id: 'user-1' } });
+    mockGetSession.mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } });
   });
 
   const blockedCases: [string, string, string][] = [

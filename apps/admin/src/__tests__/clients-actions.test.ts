@@ -15,7 +15,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('server-only', () => ({}));
 
 vi.mock('@/lib/auth', () => ({
-  getSessionOrRedirect: vi.fn().mockResolvedValue({ user: { id: 'user-1' } }),
+  getSessionOrRedirect: vi
+    .fn()
+    .mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } }),
 }));
 
 const mockDbInsert = vi.fn();

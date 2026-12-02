@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { GET } from '@/app/api/cron/recurring-billing/route';
-import * as recurringActions from '@/actions/billing/recurring';
+import * as internalRunners from '@/lib/cron/internal-runners';
 import * as cronAuth from '@/lib/cron-auth';
 
 vi.mock('server-only', () => ({}));
@@ -22,10 +22,10 @@ describe('Recurring Billing Cron Route', () => {
     expect(res.status).toBe(401);
   });
 
-  it('passes isInternal: true to triggerRecurringBillingRun and returns 200 on success', async () => {
+  it('invokes runRecurringBillingInternal and returns 200 on success', async () => {
     vi.spyOn(cronAuth, 'authorizeCronRequest').mockReturnValue(null);
     const triggerSpy = vi
-      .spyOn(recurringActions, 'triggerRecurringBillingRun')
+      .spyOn(internalRunners, 'runRecurringBillingInternal')
       .mockResolvedValue({ generatedCount: 3, emailFailureCount: 0 });
 
     const req = new Request('https://admin.playhousemedia.co.za/api/cron/recurring-billing');
@@ -35,12 +35,12 @@ describe('Recurring Billing Cron Route', () => {
     expect(res.status).toBe(200);
     expect(body.success).toBe(true);
     expect(body.generatedCount).toBe(3);
-    expect(triggerSpy).toHaveBeenCalledWith(undefined, { isInternal: true });
+    expect(triggerSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('returns HTTP 500 if triggerRecurringBillingRun reports an error', async () => {
+  it('returns HTTP 500 if runRecurringBillingInternal reports an error', async () => {
     vi.spyOn(cronAuth, 'authorizeCronRequest').mockReturnValue(null);
-    vi.spyOn(recurringActions, 'triggerRecurringBillingRun').mockResolvedValue({
+    vi.spyOn(internalRunners, 'runRecurringBillingInternal').mockResolvedValue({
       error: 'Failed to process recurring invoices.',
     });
 

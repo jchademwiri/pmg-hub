@@ -380,13 +380,13 @@ async function buildCreditNotePdfData(id: string): Promise<PdfDocumentData | nul
   const amountApplied = Math.max(0, totalAmount - amountRemaining);
 
   const issueDateStr =
-    note.createdAt instanceof Date
+    (note.createdAt instanceof Date
       ? note.createdAt.toISOString().split('T')[0]
-      : String(note.createdAt).split('T')[0];
+      : String(note.createdAt).split('T')[0]) ?? '';
   const expiresDateStr = note.expiresAt
-    ? note.expiresAt instanceof Date
-      ? note.expiresAt.toISOString().split('T')[0]
-      : String(note.expiresAt).split('T')[0]
+    ? ((note.expiresAt instanceof Date
+        ? note.expiresAt.toISOString().split('T')[0]
+        : String(note.expiresAt).split('T')[0]) ?? null)
     : null;
 
   return {
@@ -406,9 +406,9 @@ async function buildCreditNotePdfData(id: string): Promise<PdfDocumentData | nul
     lineItems: apps.map((app) => ({
       itemName: app.invoiceNumber,
       description:
-        app.appliedAt instanceof Date
+        (app.appliedAt instanceof Date
           ? app.appliedAt.toISOString().split('T')[0]
-          : String(app.appliedAt).split('T')[0],
+          : String(app.appliedAt).split('T')[0]) ?? '',
       qty: 1,
       unitPrice: safeNumber(app.amount),
       amount: safeNumber(app.amount),
@@ -570,16 +570,18 @@ async function buildStatementPdfData(
       ...dbCreditNotes
         .filter((note) => {
           const date =
-            note.createdAt instanceof Date
+            (note.createdAt instanceof Date
               ? note.createdAt.toISOString().split('T')[0]
-              : String(note.createdAt).split('T')[0];
-          return note.type !== 'overpayment' && date >= periodFrom && date <= periodTo;
+              : String(note.createdAt).split('T')[0]) ?? '';
+          return (
+            note.type !== 'overpayment' && Boolean(date) && date >= periodFrom && date <= periodTo
+          );
         })
         .map((note) => {
           const dateStr =
-            note.createdAt instanceof Date
+            (note.createdAt instanceof Date
               ? note.createdAt.toISOString().split('T')[0]
-              : String(note.createdAt).split('T')[0];
+              : String(note.createdAt).split('T')[0]) ?? '';
           return {
             date: dateStr,
             reference: note.documentNumber,

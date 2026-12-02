@@ -13,7 +13,8 @@ const slug = (Astro.params.slug || '').trim();
 const doc = slug ? await getPublishedDocumentBySlug(slug) : null;
 
 if (!doc) {
-  return new Response(null, { status: 404, statusText: 'Template Not Found' });
+  Astro.response.status = 404;
+  return Astro.rewrite('/404');
 }
 
 const categoryMeta =
@@ -26,7 +27,7 @@ const relatedDocs = await getRelatedDocuments(doc.slug, doc.category, 3);
 
 Astro.response.headers.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
 
-const SITE_URL = 'https://www.tenderedgesolutions.co.za';
+const SITE_URL = 'https://tenderedgesolutions.co.za';
 const canonical = `${SITE_URL}/templates/${doc.slug}`;
 const displayName = doc.code ? `${doc.code}: ${doc.title}` : doc.title;
 const pageTitle =

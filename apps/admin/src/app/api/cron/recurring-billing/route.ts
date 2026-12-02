@@ -1,18 +1,16 @@
 import { NextResponse } from 'next/server';
 import { authorizeCronRequest } from '@/lib/cron-auth';
-import { triggerRecurringBillingRun } from '@/actions/billing/recurring';
+import { runRecurringBillingInternal } from '@/lib/cron/internal-runners';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
 export async function GET(req: Request) {
-  // 1. Verify cron authorization
   const unauthorized = authorizeCronRequest(req);
   if (unauthorized) return unauthorized;
 
   try {
-    // 2. Process active recurring invoice billing schedules
-    const result = await triggerRecurringBillingRun(undefined, { isInternal: true });
+    const result = await runRecurringBillingInternal();
 
     if (result.error) {
       console.error('[CRON:RECURRING_BILLING] Billing run error:', result.error);

@@ -82,9 +82,13 @@ export async function getPortalSession() {
     }
   }
 
-  // Check if they are an admin/super_admin in the user table
+  // Check if they are an active admin/super_admin in the user table
   const [dbUser] = await db.select().from(user).where(eq(user.id, session.user.id)).limit(1);
-  const isAdmin = !!(dbUser && ['admin', 'super_admin'].includes(dbUser.role || ''));
+  const isAdmin = !!(
+    dbUser &&
+    dbUser.isActive !== false &&
+    ['admin', 'super_admin'].includes(dbUser.role || '')
+  );
 
   // If they are an admin/super_admin, allow impersonation or preview
   if (isAdmin) {

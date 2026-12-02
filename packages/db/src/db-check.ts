@@ -4,13 +4,16 @@
 // non-empty pending-migration count is reported but does not fail the
 // check (that's db-migrate.yml's job, not a health probe's).
 import { config } from 'dotenv';
-import { resolve } from 'path';
+import { dirname, resolve } from 'path';
+import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { readFileSync } from 'fs';
 
-config({ path: resolve(import.meta.dir, '../.env') });
-config({ path: resolve(import.meta.dir, '../../../.env'), override: false });
-config({ path: resolve(import.meta.dir, '../../../.env.local'), override: false });
+const currentDir = dirname(fileURLToPath(import.meta.url));
+
+config({ path: resolve(currentDir, '../.env') });
+config({ path: resolve(currentDir, '../../../.env'), override: false });
+config({ path: resolve(currentDir, '../../../.env.local'), override: false });
 
 const url = process.env.DATABASE_URL_UNPOOLED;
 if (!url) throw new Error('DATABASE_URL_UNPOOLED is not set');
@@ -50,7 +53,7 @@ if (migTableRows[0]?.exists) {
   );
   const latestApplied = parseInt(latestRows[0]?.max_ts ?? '0', 10);
 
-  const journalPath = resolve(import.meta.dir, 'migrations/meta/_journal.json');
+  const journalPath = resolve(currentDir, 'migrations/meta/_journal.json');
   const journal = JSON.parse(readFileSync(journalPath, 'utf-8')) as {
     entries: { idx: number; tag: string; when: number }[];
   };

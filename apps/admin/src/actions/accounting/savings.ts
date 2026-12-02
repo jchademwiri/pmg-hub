@@ -12,6 +12,7 @@ import {
   getSavingsGoalById,
 } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 import { postAssetPurchaseJournalEntry } from '@/lib/accounting/posting';
 
 const GoalSchema = z.object({
@@ -50,7 +51,10 @@ function revalidate(goalId?: string) {
 }
 
 export async function createSavingsGoal(formData: FormData): Promise<{ error?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
   try {
     const parsed = GoalSchema.safeParse(Object.fromEntries(formData));
     if (!parsed.success) {
@@ -81,7 +85,10 @@ export async function updateSavingsGoal(
   id: string,
   formData: FormData,
 ): Promise<{ error?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
   try {
     const parsed = GoalSchema.safeParse(Object.fromEntries(formData));
     if (!parsed.success) {
@@ -114,7 +121,10 @@ export async function updateSavingsGoal(
 
 /** Deletes the goal and, by cascade, its contribution history. */
 export async function deleteSavingsGoal(id: string): Promise<{ error?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
   try {
     await db.delete(savingsGoals).where(eq(savingsGoals.id, id));
     revalidate();
@@ -125,7 +135,10 @@ export async function deleteSavingsGoal(id: string): Promise<{ error?: string }>
 }
 
 export async function addContribution(formData: FormData): Promise<{ error?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
   try {
     const parsed = ContributionSchema.safeParse(Object.fromEntries(formData));
     if (!parsed.success) {
@@ -181,7 +194,10 @@ export async function addContribution(formData: FormData): Promise<{ error?: str
 }
 
 export async function deleteContribution(id: string, goalId: string): Promise<{ error?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
   try {
     await db.delete(savingsContributions).where(eq(savingsContributions.id, id));
     revalidate(goalId);
@@ -202,7 +218,10 @@ export async function convertGoalToAsset(
   id: string,
   formData: FormData,
 ): Promise<{ error?: string; warning?: string; assetId?: string }> {
-  await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
   try {
     const schema = z.object({
       acquisitionDate: z.string().min(1),

@@ -22,14 +22,21 @@ import Link from 'next/link';
 import { authClient } from '@/lib/auth-client';
 import type { Client } from '@pmg/db';
 import { APP_VERSION } from '@pmg/utils';
+import { PMG_PORTAL_BRAND, type PortalBrand } from '@/lib/brand';
 
 interface PortalShellProps {
   client: Client;
   isImpersonating: boolean;
+  brand?: PortalBrand;
   children: React.ReactNode;
 }
 
-export function PortalShell({ client, isImpersonating, children }: PortalShellProps) {
+export function PortalShell({
+  client,
+  isImpersonating,
+  brand = PMG_PORTAL_BRAND,
+  children,
+}: PortalShellProps) {
   const [isCollapsed, setIsCollapsed] = React.useState(false);
   const [isMobileOpen, setIsMobileOpen] = React.useState(false);
   const pathname = usePathname();
@@ -114,7 +121,7 @@ export function PortalShell({ client, isImpersonating, children }: PortalShellPr
           {!isCollapsed && (
             <div className="flex flex-col min-w-0 animate-in fade-in duration-200">
               <span className="font-bold text-white text-sm tracking-tight truncate">
-                PMG Client Portal
+                {brand.portalTitle}
               </span>
               <span className="text-[10px] text-blue-400 font-mono tracking-wider font-medium">
                 {APP_VERSION}
@@ -221,7 +228,7 @@ export function PortalShell({ client, isImpersonating, children }: PortalShellPr
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="font-bold text-white text-sm tracking-tight">
-                    PMG Client Portal
+                    {brand.portalTitle}
                   </span>
                   <span className="text-[10px] text-blue-400 font-mono tracking-wider font-medium">
                     {APP_VERSION}

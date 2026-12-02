@@ -12,7 +12,8 @@ const categoryParam = Astro.params.category || '';
 const categoryMeta = getPublicDocumentCategoryByUrlSlug(categoryParam);
 
 if (!categoryMeta) {
-  return new Response(null, { status: 404, statusText: 'Category Not Found' });
+  Astro.response.status = 404;
+  return Astro.rewrite('/404');
 }
 
 const allDocuments = await getPublishedDocuments();
@@ -21,7 +22,7 @@ const documents = allDocuments.filter((d) => d.category === categoryMeta.key);
 
 Astro.response.headers.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
 
-const SITE_URL = 'https://www.tenderedgesolutions.co.za';
+const SITE_URL = 'https://tenderedgesolutions.co.za';
 const canonical = `${SITE_URL}/templates/category/${categoryMeta.urlSlug}`;
 
 const collectionSchema = {

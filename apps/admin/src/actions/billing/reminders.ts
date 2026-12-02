@@ -325,18 +325,18 @@ export async function getPendingRemindersAction(filters?: {
   data: PendingReminderClient[];
   error?: string;
 }> {
-  try {
-    const session = await getSessionOrRedirect();
-    const forbidden = roleError(session);
-    if (forbidden) return { success: false, data: [], error: forbidden };
+  const session = await getSessionOrRedirect();
+  const forbidden = roleError(session);
+  if (forbidden) return { success: false, data: [], error: forbidden };
 
+  try {
     return {
       success: true,
       data: await getPendingReminderClients(filters?.clientId, filters?.divisionId),
     };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { success: false, data: [], error: message };
+    console.error('Failed to get pending reminders:', err);
+    return { success: false, data: [], error: 'Failed to load pending reminders.' };
   }
 }
 
@@ -345,11 +345,11 @@ export async function getReminderPreviewAction(payload: ReminderPreviewPayload):
   html?: string;
   error?: string;
 }> {
-  try {
-    const session = await getSessionOrRedirect();
-    const forbidden = roleError(session);
-    if (forbidden) return { success: false, error: forbidden };
+  const session = await getSessionOrRedirect();
+  const forbidden = roleError(session);
+  if (forbidden) return { success: false, error: forbidden };
 
+  try {
     const messageResult = validatePersonalMessage(payload.personalMessage);
     if (!messageResult.valid) return { success: false, error: messageResult.error };
 
@@ -366,8 +366,8 @@ export async function getReminderPreviewAction(payload: ReminderPreviewPayload):
 
     return { success: true, html };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { success: false, error: message };
+    console.error('Failed to render reminder preview:', err);
+    return { success: false, error: 'Failed to generate reminder preview.' };
   }
 }
 
@@ -378,6 +378,10 @@ export async function sendCustomizedReminderAction(
   emailId?: string;
   error?: string;
 }> {
+  const session = await getSessionOrRedirect();
+  const forbidden = roleError(session);
+  if (forbidden) return { success: false, error: forbidden };
+
   const db = getDb();
   let auditBase:
     | {
@@ -392,10 +396,6 @@ export async function sendCustomizedReminderAction(
     | undefined;
 
   try {
-    const session = await getSessionOrRedirect();
-    const forbidden = roleError(session);
-    if (forbidden) return { success: false, error: forbidden };
-
     const emailResult = validateRecipientEmail(payload.recipientEmail);
     if (!emailResult.valid) return { success: false, error: emailResult.error };
 

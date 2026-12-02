@@ -6,10 +6,11 @@ import { eq, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { getProjectChecklist } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 
 export async function getProjectChecklistAction(projectId: string) {
+  await getSessionOrRedirect();
   try {
-    await getSessionOrRedirect();
     if (!projectId) {
       return { error: 'Project ID is required.' };
     }
@@ -25,8 +26,12 @@ export async function addProgressSectionAction(
   projectId: string,
   title: string,
 ): Promise<{ success: boolean; section?: any; error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { success: false, error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     if (!projectId || !title.trim()) {
       return { success: false, error: 'Project ID and title are required.' };
     }
@@ -61,8 +66,12 @@ export async function addProgressSectionAction(
 export async function deleteProgressSectionAction(
   sectionId: string,
 ): Promise<{ success: boolean; error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { success: false, error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     if (!sectionId) {
       return { success: false, error: 'Section ID is required.' };
     }
@@ -81,8 +90,12 @@ export async function renameProgressSectionAction(
   sectionId: string,
   title: string,
 ): Promise<{ success: boolean; section?: any; error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { success: false, error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     if (!sectionId || !title.trim()) {
       return { success: false, error: 'Section ID and title are required.' };
     }
@@ -105,8 +118,12 @@ export async function addProgressItemAction(
   sectionId: string,
   task: string,
 ): Promise<{ success: boolean; item?: any; error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { success: false, error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     if (!sectionId || !task.trim()) {
       return { success: false, error: 'Section ID and task are required.' };
     }
@@ -154,8 +171,12 @@ export async function addProgressItemAction(
 export async function deleteProgressItemAction(
   itemId: string,
 ): Promise<{ success: boolean; error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { success: false, error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     if (!itemId) {
       return { success: false, error: 'Item ID is required.' };
     }
@@ -212,8 +233,12 @@ export async function toggleProgressItemAction(
   itemId: string,
   isCompleted: boolean,
 ): Promise<{ success: boolean; item?: any; error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { success: false, error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     if (!itemId) {
       return { success: false, error: 'Item ID is required.' };
     }
@@ -271,8 +296,12 @@ export async function updateProgressItemTextAction(
   itemId: string,
   task: string,
 ): Promise<{ success: boolean; item?: any; error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { success: false, error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     if (!itemId || !task.trim()) {
       return { success: false, error: 'Item ID and task description are required.' };
     }
@@ -295,8 +324,12 @@ export async function updateProgressSectionStatusAction(
   sectionId: string,
   status: 'backlog' | 'in_progress' | 'completed',
 ): Promise<{ success: boolean; section?: any; error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { success: false, error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     if (!sectionId || !status) {
       return { success: false, error: 'Section ID and status are required.' };
     }

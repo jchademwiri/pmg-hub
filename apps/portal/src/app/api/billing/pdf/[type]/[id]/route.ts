@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
 import { getPortalSession } from '@/lib/portal-session';
-import { getDb, invoices, quotations, eq, and } from '@pmg/db';
+import { withClientContext, invoices, quotations, eq, and } from '@pmg/db';
 import { generateBillingPdf } from '@/lib/server-billing-pdf';
 
 type PdfType = 'invoice' | 'quote' | 'statement';
 
 const TYPES = new Set<PdfType>(['invoice', 'quote', 'statement']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const dynamic = 'force-dynamic';
 
@@ -23,26 +24,33 @@ export async function GET(
   if (!TYPES.has(type as PdfType)) {
     return NextResponse.json({ error: 'Unsupported PDF type.' }, { status: 400 });
   }
+  if (!UUID_RE.test(id)) {
+    return NextResponse.json({ error: 'Invalid document identifier.' }, { status: 400 });
+  }
 
-  const db = getDb();
-
-  // Enforce document ownership checks to prevent IDOR
+  // Enforce document ownership checks inside RLS client context to prevent IDOR
   if (type === 'invoice') {
-    const [invoice] = await db
-      .select()
-      .from(invoices)
-      .where(and(eq(invoices.id, id), eq(invoices.clientId, client.id)))
-      .limit(1);
+    const invoice = await withClientContext(client.id, async (db) => {
+      const [row] = await db
+        .select()
+        .from(invoices)
+        .where(and(eq(invoices.id, id), eq(invoices.clientId, client.id)))
+        .limit(1);
+      return row;
+    });
 
     if (!invoice || invoice.status === 'draft') {
       return NextResponse.json({ error: 'Document not found.' }, { status: 404 });
     }
   } else if (type === 'quote') {
-    const [quote] = await db
-      .select()
-      .from(quotations)
-      .where(and(eq(quotations.id, id), eq(quotations.clientId, client.id)))
-      .limit(1);
+    const quote = await withClientContext(client.id, async (db) => {
+      const [row] = await db
+        .select()
+        .from(quotations)
+        .where(and(eq(quotations.id, id), eq(quotations.clientId, client.id)))
+        .limit(1);
+      return row;
+    });
 
     if (!quote || quote.status === 'draft') {
       return NextResponse.json({ error: 'Document not found.' }, { status: 404 });

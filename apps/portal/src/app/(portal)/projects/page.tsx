@@ -1,5 +1,5 @@
-import { getPortalSessionOrRedirect } from '@/lib/portal-session';
-import { db, projectScheduleEntries, getProjectsProgressMap } from '@pmg/db';
+import { getScopedPortalDb } from '@/lib/portal-session';
+import { projectScheduleEntries, getProjectsProgressMap } from '@pmg/db';
 import { eq, and, ne, asc } from 'drizzle-orm';
 import { ProjectsListClient } from './projects-list-client';
 
@@ -7,19 +7,22 @@ export const dynamic = 'force-dynamic';
 export const metadata = { title: 'My Projects' };
 
 export default async function PortalProjectsPage() {
-  const { client } = await getPortalSessionOrRedirect();
+  const { client, run } = await getScopedPortalDb();
 
-  // Fetch only this client's non-cancelled projects
-  const projects = await db
-    .select()
-    .from(projectScheduleEntries)
-    .where(
-      and(
-        eq(projectScheduleEntries.clientId, client.id),
-        ne(projectScheduleEntries.status, 'cancelled'),
-      ),
-    )
-    .orderBy(asc(projectScheduleEntries.sortOrder));
+  // Fetch only this client's non-cancelled projects within RLS client context
+  const projects = await run((db) =>
+    db
+      .select()
+      .from(projectScheduleEntries)
+      .where(
+        and(
+          eq(projectScheduleEntries.clientId, client.id),
+          ne(projectScheduleEntries.status, 'cancelled'),
+        ),
+      )
+      .orderBy(asc(projectScheduleEntries.sortOrder))
+      .limit(200),
+  );
 
   // Fetch progress stats
   const progressMap = await getProjectsProgressMap(projects.map((p) => p.id));

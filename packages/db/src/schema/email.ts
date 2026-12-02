@@ -39,6 +39,7 @@ export const emailAuditLog = pgTable(
   (t) => [
     index('email_audit_log_client_id_idx').on(t.clientId),
     index('email_audit_log_division_id_idx').on(t.divisionId),
+    index('email_audit_log_sent_by_idx').on(t.sentBy),
     index('email_audit_log_status_idx').on(t.status),
     index('email_audit_log_created_at_idx').on(t.createdAt),
     index('email_audit_log_idempotency_key_idx').on(t.idempotencyKey),

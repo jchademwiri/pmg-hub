@@ -9,7 +9,7 @@ import sitemap from '@astrojs/sitemap';
 // https://astro.build/config
 export default defineConfig({
   output: 'server',
-  site: 'https://www.tenderedgesolutions.co.za',
+  site: 'https://tenderedgesolutions.co.za',
 
   env: {
     schema: {
@@ -84,7 +84,13 @@ export default defineConfig({
     partytown({ config: { forward: ['dataLayer.push'] } }),
     sitemap({
       // index.astro is SSR so it won't be auto-discovered - add it manually
-      customPages: ['https://www.tenderedgesolutions.co.za/'],
+      customPages: [
+        'https://tenderedgesolutions.co.za/',
+        'https://tenderedgesolutions.co.za/blog',
+        'https://tenderedgesolutions.co.za/templates',
+        'https://tenderedgesolutions.co.za/privacy',
+        'https://tenderedgesolutions.co.za/terms',
+      ],
     }),
   ],
 });

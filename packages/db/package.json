@@ -12,12 +12,13 @@
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "db:reset": "bun src/reset.ts",
-    "db:seed": "bun src/reset.ts && bun src/seed.ts",
+    "db:seed": "bun src/seed/seed-zoho-2025.ts",
     "db:backfill-payment-allocations": "bun src/backfill-payment-allocations.ts",
     "db:backfill-public-documents": "bun src/backfill-public-documents.ts",
     "db:cleanup-synthetic-credit-income": "bun src/cleanup-synthetic-credit-income.ts",
     "db:backfill-snapshots-accrual": "bun src/backfill-snapshots-accrual.ts",
     "db:check": "bun src/db-check.ts",
+    "check-types": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {

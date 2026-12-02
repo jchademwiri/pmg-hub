@@ -10,7 +10,9 @@ import * as fc from 'fast-check';
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/auth', () => ({
-  getSessionOrRedirect: vi.fn().mockResolvedValue({ user: { id: 'user-1' } }),
+  getSessionOrRedirect: vi
+    .fn()
+    .mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } }),
 }));
 
 // ─── Hoist mock state so it's available when vi.mock factories run ────────────

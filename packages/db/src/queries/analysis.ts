@@ -567,7 +567,7 @@ function buildThreeYearMonthlyGrid(
     if (fy === currentYear || fy === currentYear - 1 || fy === currentYear - 2) {
       const resultRow = results.find((r) => r.monthIndex === mo);
       if (resultRow) {
-        resultRow[fy] += amount;
+        resultRow[fy] = (resultRow[fy] ?? 0) + amount;
       }
     }
   }

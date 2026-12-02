@@ -31,7 +31,7 @@ export const complianceDocuments = pgTable(
     expiryDate: date('expiry_date').notNull(),
 
     uploadedBy: text('uploaded_by').notNull(), // 'ADMIN' or 'CLIENT'
-    uploadedById: uuid('uploaded_by_id'),
+    uploadedById: text('uploaded_by_id'),
 
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),

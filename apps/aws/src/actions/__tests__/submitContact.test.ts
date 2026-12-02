@@ -13,8 +13,8 @@ interface ContactInput {
 }
 
 interface HandlerDeps {
-  dbInsert: ReturnType<typeof vi.fn>;
-  sendEmail: ReturnType<typeof vi.fn>;
+  dbInsert: ReturnType<typeof vi.fn<(...args: any[]) => any>>;
+  sendEmail: ReturnType<typeof vi.fn<(...args: any[]) => any>>;
 }
 
 async function submitContactHandler(input: ContactInput, deps: HandlerDeps) {

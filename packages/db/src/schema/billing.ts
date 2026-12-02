@@ -173,6 +173,7 @@ export const invoices = pgTable(
     check('invoices_total_non_negative', sql`${t.total} >= 0`),
     index('invoices_division_id_idx').on(t.divisionId),
     index('invoices_client_id_idx').on(t.clientId),
+    index('invoices_income_id_idx').on(t.incomeId),
     index('invoices_status_idx').on(t.status),
     index('invoices_invoice_date_idx').on(t.invoiceDate),
     index('invoices_quotation_id_idx').on(t.quotationId),

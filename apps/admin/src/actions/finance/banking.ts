@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { getTrialBalance, upsertBankReconciliation, type BankAccountCode } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 import {
   postBankReconciliationAdjustment,
   postFy2027OpeningBalanceTrueUp,
@@ -38,8 +39,12 @@ const ReconcileSchema = z.object({
 export async function reconcileBankAccount(
   input: z.input<typeof ReconcileSchema>,
 ): Promise<{ error?: string; status?: 'reconciled' | 'variance'; variance?: number }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const parsed = ReconcileSchema.safeParse(input);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Invalid reconciliation input.' };
@@ -110,8 +115,12 @@ const OwnerWithdrawalSchema = z.object({
 export async function recordOwnerWithdrawal(
   input: z.input<typeof OwnerWithdrawalSchema>,
 ): Promise<{ error?: string; entryId?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const parsed = OwnerWithdrawalSchema.safeParse(input);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Invalid input.' };
@@ -158,8 +167,12 @@ const QuickBankEntrySchema = z.object({
 export async function recordQuickBankEntry(
   input: z.input<typeof QuickBankEntrySchema>,
 ): Promise<{ error?: string; entryId?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const parsed = QuickBankEntrySchema.safeParse(input);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Invalid input.' };
@@ -202,8 +215,12 @@ const Fy2027TransitionSchema = z.object({
 export async function runFy2027TransitionWizard(
   input: z.input<typeof Fy2027TransitionSchema>,
 ): Promise<{ error?: string; postedEntries?: number }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const parsed = Fy2027TransitionSchema.safeParse(input);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Invalid balances.' };

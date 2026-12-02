@@ -69,8 +69,8 @@
     "browserslist": "^4.28.7",
     "smol-toml": "^1.8.0",
     "takumi-pdf": "0.21.3",
-    "braces": "npm:@franciscosolis/braces@^3.1.1",
-    "zod": "^4.6.7"
+    "braces": "^3.0.3",
+    "tar": "^8.0.5"
   },
   "trustedDependencies": [
     "@tailwindcss/oxide"

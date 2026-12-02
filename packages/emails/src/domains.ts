@@ -115,8 +115,8 @@ export function resolveFromEmail(
   const domain = divisionWebsite
     .trim()
     .replace(/^(https?:\/\/)?(www\.)?/, '')
-    .split('/')[0]
-    .toLowerCase();
+    .split(/[/?#:]/)[0]
+    ?.toLowerCase();
   if (!domain) return fallbackFrom;
   return domain.startsWith('info.') ? `noreply@${domain}` : `noreply@info.${domain}`;
 }

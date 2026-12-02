@@ -263,12 +263,14 @@ export function formatFileMeta(
   return { shortLabel, label, sizeLabel, ext };
 }
 
+import { sanitizeHtml } from '@pmg/utils/sanitize-html';
+
 export function formatDocumentContentHtml(content: string | null | undefined): string {
   const trimmed = (content || '').trim();
   if (!trimmed) return '';
-  // If already HTML (from Tiptap), return directly
+  // If already HTML (from Tiptap), sanitize via allowlist before rendering
   if (/<[a-z][\s\S]*>/i.test(trimmed)) {
-    return trimmed;
+    return sanitizeHtml(trimmed);
   }
   // Plain text fallback: escape and wrap paragraphs
   const escaped = trimmed.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

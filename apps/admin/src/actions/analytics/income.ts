@@ -14,10 +14,15 @@ import {
 import { isPeriodClosed } from '@/lib/date-rules';
 import { voidPaymentJournalEntries } from '@/lib/accounting/posting';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 
 export async function deleteIncome(id: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const existing = await getIncomeById(id);
     if (!existing) return { error: 'Record not found.' };
 

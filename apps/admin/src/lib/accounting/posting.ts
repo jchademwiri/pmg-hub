@@ -51,7 +51,6 @@ import {
   ensureOpenPeriod,
   getCurrentOpenPeriod,
   getUnpostedExpensesReconciliation,
-  reopenPeriod,
   getTrialBalance,
   upsertBankReconciliation,
   type BankAccountCode,
@@ -409,9 +408,10 @@ export async function updatePaymentJournalEntries(data: {
   date: string;
   description: string;
   divisionId: string;
+  tx?: any;
 }): Promise<{ error?: string }> {
   try {
-    await getDb().transaction(async (tx) => {
+    const runUpdate = async (tx: any) => {
       await voidPaymentJournalEntries(data.incomeId, tx);
 
       const result = await postPaymentJournalEntries({
@@ -430,7 +430,13 @@ export async function updatePaymentJournalEntries(data: {
       if (result.error) {
         throw new Error(result.error);
       }
-    });
+    };
+
+    if (data.tx) {
+      await runUpdate(data.tx);
+    } else {
+      await getDb().transaction(runUpdate);
+    }
 
     return {};
   } catch (err) {
@@ -468,8 +474,7 @@ export async function postInvoiceIssueJournalEntry(data: {
   tx?: any;
 }): Promise<{ error?: string; entryId?: string }> {
   try {
-    const { invoiceId, amount, subtotal, vatAmount, vatEnabled, date, description, divisionId } =
-      data;
+    const { invoiceId, amount, vatAmount, vatEnabled, date, description, divisionId } = data;
 
     if (amount <= 0) return { error: 'Invoice amount must be positive.' };
 
@@ -528,31 +533,38 @@ export async function postInvoiceIssueJournalEntry(data: {
         createdBy: 'system',
       });
 
+      const totalCents = Math.round(amount * 100);
+      const vatCents = isVatActive ? Math.round((vatAmount || 0) * 100) : 0;
+      const netRevenueCents = totalCents - vatCents;
+
+      if (
+        isVatActive &&
+        vatOutput &&
+        (netRevenueCents < 0 || netRevenueCents + vatCents !== totalCents)
+      ) {
+        throw new Error(
+          `Invoice journal entry unbalanced: DR ${totalCents}c != CR ${netRevenueCents + vatCents}c.`,
+        );
+      }
+
       // Dr Accounts Receivable (Total)
       await tx.insert(journalLines).values({
         id: randomUUID(),
         journalEntryId: entryId,
         accountId: accountsReceivable.id,
-        debit: String(amount.toFixed(2)),
+        debit: (totalCents / 100).toFixed(2),
         credit: null,
         description: `AR – ${description || 'Invoice issued'}`,
       });
 
       if (isVatActive && vatOutput) {
-        const vatNum = Number((vatAmount || 0).toFixed(2));
-        const netRevenue = Number((amount - vatNum).toFixed(2));
-        if (Math.abs(amount - (netRevenue + vatNum)) >= 0.01) {
-          throw new Error(
-            `Invoice journal does not balance: AR (${amount.toFixed(2)}) != Revenue (${netRevenue.toFixed(2)}) + VAT (${vatNum.toFixed(2)})`,
-          );
-        }
         // Cr Sales Revenue (Net Excl. VAT)
         await tx.insert(journalLines).values({
           id: randomUUID(),
           journalEntryId: entryId,
           accountId: salesRevenue.id,
           debit: null,
-          credit: String(netRevenue.toFixed(2)),
+          credit: (netRevenueCents / 100).toFixed(2),
           description: `Revenue recognised (excl. VAT) – ${description || 'Invoice issued'}`,
         });
 
@@ -562,7 +574,7 @@ export async function postInvoiceIssueJournalEntry(data: {
           journalEntryId: entryId,
           accountId: vatOutput.id,
           debit: null,
-          credit: String(vatAmount!.toFixed(2)),
+          credit: (vatCents / 100).toFixed(2),
           description: `VAT Output liability (15%) – ${description || 'Invoice issued'}`,
         });
       } else {
@@ -572,7 +584,7 @@ export async function postInvoiceIssueJournalEntry(data: {
           journalEntryId: entryId,
           accountId: salesRevenue.id,
           debit: null,
-          credit: String(amount.toFixed(2)),
+          credit: (totalCents / 100).toFixed(2),
           description: `Revenue recognised – ${description || 'Invoice issued'}`,
         });
       }
@@ -1044,10 +1056,10 @@ export async function postExpenseJournalEntry(data: {
  */
 export async function voidExpenseJournalEntries(
   expenseId: string,
-  externalTx?: any,
+  tx?: any,
 ): Promise<{ error?: string; voidedCount?: number }> {
   try {
-    const db = externalTx || getDb();
+    const db = tx || getDb();
 
     const entries = await db
       .select({ id: journalEntries.id, status: journalEntries.status })
@@ -1060,14 +1072,14 @@ export async function voidExpenseJournalEntries(
         ),
       );
 
-    const toVoid = entries.filter((e: any) => e.status !== 'void');
+    const toVoid = entries.filter((e: { id: string; status: string }) => e.status !== 'void');
 
     if (toVoid.length === 0) return { voidedCount: 0 };
 
     const now = new Date();
-    const runVoid = async (tx: any) => {
+    const runVoid = async (runner: any) => {
       for (const entry of toVoid) {
-        await tx
+        await runner
           .update(journalEntries)
           .set({
             status: 'void',
@@ -1080,8 +1092,8 @@ export async function voidExpenseJournalEntries(
       }
     };
 
-    if (externalTx) {
-      await runVoid(externalTx);
+    if (tx) {
+      await runVoid(tx);
     } else {
       await db.transaction(runVoid);
     }
@@ -1138,6 +1150,7 @@ export async function updateExpenseJournalEntry(data: {
     }
     return {};
   } catch (err) {
+    console.error('Failed to update expense journal entry:', err);
     return {
       error: err instanceof Error ? err.message : 'Failed to update expense journal entry.',
     };

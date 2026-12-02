@@ -75,7 +75,7 @@
     {
       "idx": 10,
       "version": "7",
-      "when": 1778300000000,
+      "when": 1778272000000,
       "tag": "0010_settings_tables",
       "breakpoints": true
     },
@@ -476,6 +476,20 @@
       "version": "7",
       "when": 1796129706635,
       "tag": "0067_legal_lizard",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1796175465199,
+      "tag": "0068_previous_stranger",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1796176941663,
+      "tag": "0069_add_missing_rls",
       "breakpoints": true
     }
   ]

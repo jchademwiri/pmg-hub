@@ -29,6 +29,7 @@ import {
   isPublicDocumentCategory,
   type PublicDocumentCategory,
 } from '@pmg/utils/public-documents';
+import { sanitizeHtml } from '@pmg/utils/sanitize-html';
 import type { PublicDocument } from '@pmg/db';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -920,7 +921,7 @@ export function DocumentEditorForm({ document }: DocumentEditorFormProps) {
                     {content.trim() ? (
                       <div
                         className="prose prose-sm dark:prose-invert max-w-none leading-relaxed [&_h2]:text-xl [&_h2]:font-bold [&_h2]:text-primary [&_h2]:mt-5 [&_h2]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:mt-4 [&_h3]:mb-1.5 [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:space-y-1 [&_blockquote]:border-l-2 [&_blockquote]:border-primary [&_blockquote]:pl-3 [&_blockquote]:italic [&_blockquote]:text-muted-foreground [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-xs [&_mark]:rounded [&_mark]:bg-amber-400/30 [&_mark]:px-1"
-                        dangerouslySetInnerHTML={{ __html: content }}
+                        dangerouslySetInnerHTML={{ __html: sanitizeHtml(content) }}
                       />
                     ) : (
                       <p className="text-sm text-muted-foreground italic">
@@ -1267,7 +1268,7 @@ export function DocumentEditorForm({ document }: DocumentEditorFormProps) {
             {content.trim() ? (
               <div
                 className="prose prose-sm dark:prose-invert max-w-none leading-relaxed [&_h2]:text-xl [&_h2]:font-bold [&_h2]:text-primary [&_h2]:mt-6 [&_h2]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:mt-4 [&_h3]:mb-1.5 [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:space-y-1 [&_blockquote]:border-l-2 [&_blockquote]:border-primary [&_blockquote]:pl-3 [&_blockquote]:italic [&_blockquote]:text-muted-foreground [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-xs [&_mark]:rounded [&_mark]:bg-amber-400/30 [&_mark]:px-1"
-                dangerouslySetInnerHTML={{ __html: content }}
+                dangerouslySetInnerHTML={{ __html: sanitizeHtml(content) }}
               />
             ) : (
               <p className="text-sm text-muted-foreground italic">

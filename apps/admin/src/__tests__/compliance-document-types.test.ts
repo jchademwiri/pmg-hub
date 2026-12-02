@@ -110,7 +110,9 @@ describe('Compliance Document Types & Auto-Save CUSTOM', () => {
     vi.clearAllMocks();
     mockSelectQueue.length = 0;
     mockTxUpdateCalls.length = 0;
-    mockGetSessionOrRedirect.mockResolvedValue({ user: { id: 'admin-1' } });
+    mockGetSessionOrRedirect.mockResolvedValue({
+      user: { id: 'admin-1', role: 'admin', isActive: true },
+    });
   });
 
   describe('createComplianceDocumentType', () => {

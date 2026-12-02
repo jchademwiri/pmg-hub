@@ -8,7 +8,12 @@ import "@/styles/starwind.css";
 import GoogleAnalytics from "@/components/GoogleAnalytics.astro";
 import HeadSEO from "@/seo/HeadSEO.astro";
 import Schema from "@/seo/Schema.astro";
-import type { Graph, ProfessionalService, BreadcrumbList } from "schema-dts";
+import type {
+  Graph,
+  ProfessionalService,
+  BreadcrumbList,
+  ListItem,
+} from "schema-dts";
 
 interface Props {
   title?: string;
@@ -23,9 +28,13 @@ const {
   robots,
   canonical,
 } = Astro.props;
-const canonicalURL = canonical
+const rawCanonical = canonical
   ? new URL(canonical)
   : new URL(Astro.url.pathname, Astro.site);
+if (rawCanonical.pathname.length > 1 && rawCanonical.pathname.endsWith("/")) {
+  rawCanonical.pathname = rawCanonical.pathname.slice(0, -1);
+}
+const canonicalURL = rawCanonical;
 
 const businessSchema: ProfessionalService = {
   "@type": "ProfessionalService",
@@ -68,8 +77,8 @@ const breadcrumbSchema: BreadcrumbList = {
           {
             "@type": "ListItem",
             position: 2,
-            name: title,
-            item: new URL(Astro.url.pathname, Astro.site).href,
+            name: title || Astro.url.pathname,
+            item: canonicalURL.href,
           } as ListItem,
         ]
       : []),
@@ -103,10 +112,17 @@ const graphSchema: Graph = {
     <GoogleAnalytics />
     <SpeedInsights />
     <Analytics />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@600;700&display=swap"
+    />
     <script
       src="https://challenges.cloudflare.com/turnstile/v0/api.js"
       async
-      defer></script>
+      defer
+    ></script>
 
     <script is:inline>
       (function () {
