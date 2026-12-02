@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { headers } from 'next/headers';
 
-import { auth } from '@/lib/auth';
+import { auth, requireRole, type Session } from '@/lib/auth';
 import { generateBillingPdf } from '@/lib/server-billing-pdf';
 
 type PdfType = 'invoice' | 'quote' | 'statement' | 'receipt' | 'credit-note' | 'credit_note';
@@ -17,6 +17,7 @@ const TYPES = new Set<PdfType>([
 const PERIODS = new Set(['current', 'previous', 'past3', 'past6']);
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 300;
 
 export async function GET(
   req: Request,
@@ -25,6 +26,9 @@ export async function GET(
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) {
     return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
+  }
+  if (!requireRole(session as Session, 'admin')) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
   const { type, id } = await params;
@@ -74,7 +78,6 @@ export async function GET(
     return NextResponse.json(
       {
         error: 'Failed to generate billing PDF',
-        message: error instanceof Error ? error.message : 'Unknown error',
       },
       { status: 500 },
     );

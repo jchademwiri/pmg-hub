@@ -1,8 +1,7 @@
 'use server';
 
-import { getPortalSessionOrRedirect } from '@/lib/portal-session';
+import { getScopedPortalDb } from '@/lib/portal-session';
 import {
-  getDb,
   quotations,
   divisionBillingSettings,
   organisationSettings,
@@ -11,13 +10,26 @@ import {
   and,
 } from '@pmg/db';
 import { revalidatePath } from 'next/cache';
-import { createEmailClient, DEFAULT_EMAIL_FROM, AdminQuoteAcceptedEmail } from '@pmg/emails';
+import {
+  createEmailClient,
+  AdminQuoteAcceptedEmail,
+  resolveResendApiKey,
+  resolveDefaultFromEmail,
+  resolveDivisionAdminEmail,
+} from '@pmg/emails';
 import React from 'react';
+import { z } from 'zod';
 import { getClientIp, checkRateLimit } from '@/lib/rate-limit';
 
+const UUID_SCHEMA = z.string().uuid();
+
 export async function acceptQuoteAction(quoteId: string): Promise<{ error?: string }> {
+  const { client, session, run } = await getScopedPortalDb();
+
   try {
-    const { client, session } = await getPortalSessionOrRedirect();
+    if (!UUID_SCHEMA.safeParse(quoteId).success) {
+      return { error: 'Invalid quote identifier.' };
+    }
 
     // Rate limit quote responses (max 5 per minute per IP/Client)
     const ip = await getClientIp();
@@ -26,59 +38,84 @@ export async function acceptQuoteAction(quoteId: string): Promise<{ error?: stri
       return { error: 'Too many requests. Please try again in a minute.' };
     }
 
-    const db = getDb();
+    const txResult = await run(async (db) => {
+      // Atomic conditional update: only transition if owned by client AND currently 'sent'
+      const [updatedQuote] = await db
+        .update(quotations)
+        .set({
+          status: 'accepted',
+          acceptedAt: new Date(),
+          clientActionBy: session.user.id,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(quotations.id, quoteId),
+            eq(quotations.clientId, client.id),
+            eq(quotations.status, 'sent'),
+          ),
+        )
+        .returning();
 
-    // Verify quote ownership
-    const [quote] = await db
-      .select()
-      .from(quotations)
-      .where(and(eq(quotations.id, quoteId), eq(quotations.clientId, client.id)))
-      .limit(1);
+      if (!updatedQuote) {
+        const [existing] = await db
+          .select({ id: quotations.id })
+          .from(quotations)
+          .where(and(eq(quotations.id, quoteId), eq(quotations.clientId, client.id)))
+          .limit(1);
+        return {
+          error: existing ? 'This quote has already been responded to.' : 'Quote not found.',
+        };
+      }
 
-    if (!quote) return { error: 'Quote not found.' };
-    if (quote.status !== 'sent') return { error: 'This quote has already been responded to.' };
-
-    // Update quote in database
-    await db
-      .update(quotations)
-      .set({
-        status: 'accepted',
-        acceptedAt: new Date(),
-        clientActionBy: session.user.id,
-        updatedAt: new Date(),
-      })
-      .where(eq(quotations.id, quote.id));
-
-    // Resolve sales rep / admin email
-    const [divSettings] = quote.divisionId
-      ? await db
-          .select()
-          .from(divisionBillingSettings)
-          .where(eq(divisionBillingSettings.divisionId, quote.divisionId))
-          .limit(1)
-      : [null];
-
-    const [orgSettings] = await db.select().from(organisationSettings).limit(1);
-
-    const recipient = divSettings?.salesRepEmail || orgSettings?.email;
-
-    if (recipient) {
-      try {
-        const emailClient = createEmailClient({
-          apiKey: process.env.PMG_RESEND_API_KEY!,
-          from: `PMG Portal <${DEFAULT_EMAIL_FROM}>`,
-          adminEmail: DEFAULT_EMAIL_FROM,
-        });
-
-        const [divRow] = quote.divisionId
-          ? await db
+      const [[divSettings], [orgSettings], [divRow]] = await Promise.all([
+        updatedQuote.divisionId
+          ? db
+              .select()
+              .from(divisionBillingSettings)
+              .where(eq(divisionBillingSettings.divisionId, updatedQuote.divisionId))
+              .limit(1)
+          : Promise.resolve([null]),
+        db.select().from(organisationSettings).limit(1),
+        updatedQuote.divisionId
+          ? db
               .select({ name: divisions.name })
               .from(divisions)
-              .where(eq(divisions.id, quote.divisionId))
+              .where(eq(divisions.id, updatedQuote.divisionId))
               .limit(1)
-          : [null];
+          : Promise.resolve([null]),
+      ]);
 
-        const adminUrl = process.env.ADMIN_URL || 'https://control.playhousemedia.co.za';
+      return { quote: updatedQuote, divSettings, orgSettings, divRow };
+    });
+
+    if ('error' in txResult && txResult.error) {
+      return { error: txResult.error };
+    }
+
+    const { quote, divSettings, orgSettings, divRow } = txResult as {
+      quote: typeof quotations.$inferSelect;
+      divSettings: typeof divisionBillingSettings.$inferSelect | null;
+      orgSettings: typeof organisationSettings.$inferSelect | null;
+      divRow: { name: string } | null;
+    };
+
+    const recipient =
+      divSettings?.salesRepEmail ||
+      orgSettings?.email ||
+      resolveDivisionAdminEmail(divRow?.name, divSettings?.salesRepEmail);
+    const apiKey = resolveResendApiKey(divRow?.name);
+
+    if (recipient && apiKey) {
+      try {
+        const fromEmail = resolveDefaultFromEmail(divRow?.name);
+        const emailClient = createEmailClient({
+          apiKey,
+          from: `${divRow?.name || 'PMG'} Portal <${fromEmail}>`,
+          adminEmail: fromEmail,
+        });
+
+        const adminUrl = process.env.ADMIN_URL || 'https://admin.playhousemedia.co.za';
         const viewUrl = `${adminUrl}/billing/quotes/${quoteId}`;
         const totalFormatted = `ZAR ${Number(quote.total).toLocaleString('en-ZA', { minimumFractionDigits: 2 })}`;
 
@@ -116,8 +153,12 @@ export async function declineQuoteAction(
   quoteId: string,
   reason: string,
 ): Promise<{ error?: string }> {
+  const { client, session, run } = await getScopedPortalDb();
+
   try {
-    const { client, session } = await getPortalSessionOrRedirect();
+    if (!UUID_SCHEMA.safeParse(quoteId).success) {
+      return { error: 'Invalid quote identifier.' };
+    }
 
     // Rate limit quote responses (max 5 per minute per IP/Client)
     const ip = await getClientIp();
@@ -126,49 +167,81 @@ export async function declineQuoteAction(
       return { error: 'Too many requests. Please try again in a minute.' };
     }
 
-    const db = getDb();
+    const txResult = await run(async (db) => {
+      const [updatedQuote] = await db
+        .update(quotations)
+        .set({
+          status: 'declined',
+          declinedAt: new Date(),
+          declineReason: reason || null,
+          clientActionBy: session.user.id,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(quotations.id, quoteId),
+            eq(quotations.clientId, client.id),
+            eq(quotations.status, 'sent'),
+          ),
+        )
+        .returning();
 
-    // Verify quote ownership
-    const [quote] = await db
-      .select()
-      .from(quotations)
-      .where(and(eq(quotations.id, quoteId), eq(quotations.clientId, client.id)))
-      .limit(1);
+      if (!updatedQuote) {
+        const [existing] = await db
+          .select({ id: quotations.id })
+          .from(quotations)
+          .where(and(eq(quotations.id, quoteId), eq(quotations.clientId, client.id)))
+          .limit(1);
+        return {
+          error: existing ? 'This quote has already been responded to.' : 'Quote not found.',
+        };
+      }
 
-    if (!quote) return { error: 'Quote not found.' };
-    if (quote.status !== 'sent') return { error: 'This quote has already been responded to.' };
+      const [[divSettings], [orgSettings], [divRow]] = await Promise.all([
+        updatedQuote.divisionId
+          ? db
+              .select()
+              .from(divisionBillingSettings)
+              .where(eq(divisionBillingSettings.divisionId, updatedQuote.divisionId))
+              .limit(1)
+          : Promise.resolve([null]),
+        db.select().from(organisationSettings).limit(1),
+        updatedQuote.divisionId
+          ? db
+              .select({ name: divisions.name })
+              .from(divisions)
+              .where(eq(divisions.id, updatedQuote.divisionId))
+              .limit(1)
+          : Promise.resolve([null]),
+      ]);
 
-    // Update quote in database
-    await db
-      .update(quotations)
-      .set({
-        status: 'declined',
-        declinedAt: new Date(),
-        declineReason: reason || null,
-        clientActionBy: session.user.id,
-        updatedAt: new Date(),
-      })
-      .where(eq(quotations.id, quote.id));
+      return { quote: updatedQuote, divSettings, orgSettings, divRow };
+    });
 
-    // Resolve sales rep / admin email
-    const [divSettings] = quote.divisionId
-      ? await db
-          .select()
-          .from(divisionBillingSettings)
-          .where(eq(divisionBillingSettings.divisionId, quote.divisionId))
-          .limit(1)
-      : [null];
+    if ('error' in txResult && txResult.error) {
+      return { error: txResult.error };
+    }
 
-    const [orgSettings] = await db.select().from(organisationSettings).limit(1);
+    const { quote, divSettings, orgSettings, divRow } = txResult as {
+      quote: typeof quotations.$inferSelect;
+      divSettings: typeof divisionBillingSettings.$inferSelect | null;
+      orgSettings: typeof organisationSettings.$inferSelect | null;
+      divRow: { name: string } | null;
+    };
 
-    const recipient = divSettings?.salesRepEmail || orgSettings?.email;
+    const recipient =
+      divSettings?.salesRepEmail ||
+      orgSettings?.email ||
+      resolveDivisionAdminEmail(divRow?.name, divSettings?.salesRepEmail);
+    const apiKey = resolveResendApiKey(divRow?.name);
 
-    if (recipient) {
+    if (recipient && apiKey) {
       try {
+        const fromEmail = resolveDefaultFromEmail(divRow?.name);
         const emailClient = createEmailClient({
-          apiKey: process.env.PMG_RESEND_API_KEY!,
-          from: `PMG Portal <${DEFAULT_EMAIL_FROM}>`,
-          adminEmail: DEFAULT_EMAIL_FROM,
+          apiKey,
+          from: `${divRow?.name || 'PMG'} Portal <${fromEmail}>`,
+          adminEmail: fromEmail,
         });
 
         await emailClient({
@@ -192,9 +265,13 @@ export async function declineQuoteAction(
               React.createElement('em', {}, reason || 'None provided'),
               '.',
             ),
-            React.createElement('p', {}, 'You can view this quote in the PMG Control Center.'),
+            React.createElement(
+              'p',
+              {},
+              `You can view this quote in ${process.env.ADMIN_URL || 'https://admin.playhousemedia.co.za'}.`,
+            ),
             React.createElement('p', {}, 'Best regards,'),
-            React.createElement('p', {}, 'PMG Portal'),
+            React.createElement('p', {}, `${divRow?.name || 'PMG'} Portal`),
           ),
         });
       } catch (emailErr) {

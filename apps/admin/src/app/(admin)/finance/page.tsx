@@ -1,12 +1,12 @@
 import type { Metadata } from 'next';
 import {
   getTotalRevenue,
+  getTotalCashCollected,
   getTotalExpenses,
   getRevenueByDivision,
   getAllIncome,
   getAllExpenses,
   getAllInvoices,
-  getActiveRates,
   getTrialBalance,
   getActiveChartAccounts,
   getAllAccountingPeriods,
@@ -29,8 +29,8 @@ export default async function FinanceOverviewPage({
 
   const [
     revenue,
+    cashCollected,
     expenses,
-    rates,
     revenueByDivision,
     incomeData,
     expenseData,
@@ -40,10 +40,10 @@ export default async function FinanceOverviewPage({
     allPeriods,
     profitAndLoss,
   ] = await Promise.all([
-    getTotalRevenue(),
-    getTotalExpenses(),
-    getActiveRates(),
-    getRevenueByDivision(),
+    getTotalRevenue(period),
+    getTotalCashCollected(period),
+    getTotalExpenses(period),
+    getRevenueByDivision(period),
     getAllIncome({}, { page: 1, pageSize: 5 }),
     getAllExpenses({}, { page: 1, pageSize: 5 }),
     getAllInvoices({}, { page: 1, pageSize: 5 }),
@@ -53,9 +53,8 @@ export default async function FinanceOverviewPage({
     getProfitAndLoss(period),
   ]);
 
-  const actualProfit = revenue - expenses;
-  const pmgShare = Math.max(0, actualProfit) * rates.pmg_share;
-  const profitPool = actualProfit;
+  const profitPool = revenue - expenses;
+  const collectionRate = revenue > 0 ? Math.min(100, (cashCollected / revenue) * 100) : 0;
 
   const chequeBalance = trialBalance.find((r) => r.accountCode === '1010')?.balance ?? 0;
   const savingsBalance = trialBalance.find((r) => r.accountCode === '1020')?.balance ?? 0;
@@ -92,7 +91,7 @@ export default async function FinanceOverviewPage({
       <FinanceOverviewClient
         periods={periodList}
         selectedPeriod={period || ''}
-        summary={{ revenue, expenses, pmgShare, profitPool }}
+        summary={{ revenue, cashCollected, expenses, profitPool, collectionRate }}
         liquidBalances={{ cheque: chequeBalance, savings: savingsBalance }}
         liquidAccounts={liquidAccounts}
         accountsReceivableBalance={accountsReceivableBalance}

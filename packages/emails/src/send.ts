@@ -28,35 +28,70 @@ export interface SendResult {
   error: { message: string; name: string } | null;
 }
 
+const MAX_SEND_RETRIES = 2;
+const RETRY_DELAYS_MS = [250, 750];
+
+function isRetryableEmailError(message: string, name?: string): boolean {
+  const combined = `${name ?? ''} ${message}`.toLowerCase();
+  return (
+    combined.includes('rate_limit') ||
+    combined.includes('429') ||
+    combined.includes('500') ||
+    combined.includes('502') ||
+    combined.includes('503') ||
+    combined.includes('504') ||
+    combined.includes('timeout') ||
+    combined.includes('econnreset') ||
+    combined.includes('etimedout') ||
+    combined.includes('network')
+  );
+}
+
 /**
- * Sends a single email via the Resend API.
+ * Sends a single email via the Resend API with bounded retry on transient 429/5xx/network errors.
  * Instantiates a new Resend client per call using the provided config.
  * Never throws - errors are returned in the `error` field.
  */
 export async function sendEmail(config: ResendConfig, payload: EmailPayload): Promise<SendResult> {
   const resend = new Resend(config.apiKey);
-  try {
-    const { data, error } = await resend.emails.send(
-      {
-        from: config.from,
-        to: payload.to,
-        subject: payload.subject,
-        react: payload.react,
-        attachments: payload.attachments,
-        replyTo: payload.replyTo,
-        cc: payload.cc,
-        bcc: payload.bcc,
-      },
-      payload.idempotencyKey ? { idempotencyKey: payload.idempotencyKey } : undefined,
-    );
-    if (error) {
+
+  for (let attempt = 0; attempt <= MAX_SEND_RETRIES; attempt++) {
+    try {
+      const { data, error } = await resend.emails.send(
+        {
+          from: config.from,
+          to: payload.to,
+          subject: payload.subject,
+          react: payload.react,
+          attachments: payload.attachments,
+          replyTo: payload.replyTo,
+          cc: payload.cc,
+          bcc: payload.bcc,
+        },
+        payload.idempotencyKey ? { idempotencyKey: payload.idempotencyKey } : undefined,
+      );
+      if (!error) {
+        return { data: data ?? null, error: null };
+      }
+      if (attempt < MAX_SEND_RETRIES && isRetryableEmailError(error.message, error.name)) {
+        await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt] ?? 750));
+        continue;
+      }
       return { data: null, error: { message: error.message, name: error.name } };
+    } catch (err) {
+      const e = err instanceof Error ? err : new Error(String(err));
+      if (attempt < MAX_SEND_RETRIES && isRetryableEmailError(e.message, e.name)) {
+        await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt] ?? 750));
+        continue;
+      }
+      return { data: null, error: { message: e.message, name: e.name } };
     }
-    return { data: data ?? null, error: null };
-  } catch (err) {
-    const e = err instanceof Error ? err : new Error(String(err));
-    return { data: null, error: { message: e.message, name: e.name } };
   }
+
+  return {
+    data: null,
+    error: { message: 'Email delivery failed after retries', name: 'RetryExhausted' },
+  };
 }
 
 /**

@@ -6,9 +6,11 @@ import { authClient } from '@/lib/auth-client';
 import { Loader2, Mail, KeyRound, ArrowRight, ShieldCheck, UserCheck, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { getDevClientsAction, loginAsDevClientAction } from '@/app/actions/dev-auth';
+import { PMG_PORTAL_BRAND, resolvePortalBrandByHost } from '@/lib/brand';
 
 export default function LoginPage() {
   const router = useRouter();
+  const [brand, setBrand] = React.useState(PMG_PORTAL_BRAND);
   const [email, setEmail] = React.useState('');
   const [otpCode, setOtpCode] = React.useState('');
   const [isPending, setIsPending] = React.useState(false);
@@ -34,6 +36,8 @@ export default function LoginPage() {
   }, [devClients, devClientSearch]);
 
   React.useEffect(() => {
+    setBrand(resolvePortalBrandByHost(window.location.hostname));
+
     // Clear any lingering impersonation cookies when accessing the login page
     document.cookie = 'impersonate_client_id=; path=/; max-age=0; SameSite=Lax';
     document.cookie = 'dev_impersonate_client_id=; path=/; max-age=0; SameSite=Lax';
@@ -126,9 +130,7 @@ export default function LoginPage() {
           <div className="flex size-12 items-center justify-center rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 shadow-lg shadow-blue-500/20">
             <ShieldCheck className="size-6 text-white" />
           </div>
-          <h1 className="mt-4 text-2xl font-bold tracking-tight text-white">
-            Playhouse Media Group
-          </h1>
+          <h1 className="mt-4 text-2xl font-bold tracking-tight text-white">{brand.companyName}</h1>
           <p className="mt-1.5 text-sm text-muted-foreground">
             Client Billing & Self-Service Portal
           </p>

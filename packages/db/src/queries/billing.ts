@@ -799,7 +799,7 @@ export async function getInvoiceMonthlySummaries(
       month: sql<string>`TO_CHAR(${invoices.invoiceDate}, 'YYYY-MM')`,
       count: sql<number>`count(*)::int`,
       total: sql<number>`COALESCE(SUM(${invoices.total}), 0)::numeric`,
-      outstanding: sql<number>`COALESCE(SUM(CASE WHEN ${invoices.status} IN ('issued', 'overdue', 'partially_paid') THEN ${invoices.total} - COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE invoice_id = invoices.id), 0) - COALESCE((SELECT SUM(amount) FROM credit_applications WHERE invoice_id = invoices.id), 0) ELSE 0 END), 0)::numeric`,
+      outstanding: sql<number>`COALESCE(SUM(CASE WHEN ${invoices.status} IN ('issued', 'overdue', 'partially_paid') THEN GREATEST(0, ${invoices.total} - COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE invoice_id = invoices.id), 0) - COALESCE((SELECT SUM(amount) FROM credit_applications WHERE invoice_id = invoices.id), 0) - COALESCE(${invoices.writeOffAmount}, 0)) ELSE 0 END), 0)::numeric`,
       paid: sql<number>`COALESCE(SUM(
         CASE
           WHEN ${invoices.status} = 'paid' THEN ${invoices.total}
@@ -1176,7 +1176,10 @@ export async function getClientStatement(
   }
 
   const globalInvoicedRes = await db
-    .select({ total: sql<number>`COALESCE(SUM(${invoices.total}), 0)::numeric` })
+    .select({
+      total: sql<number>`COALESCE(SUM(${invoices.total}), 0)::numeric`,
+      writtenOff: sql<number>`COALESCE(SUM(${invoices.writeOffAmount}), 0)::numeric`,
+    })
     .from(invoices)
     .where(and(...globalInvoiceConditions));
 
@@ -1193,9 +1196,10 @@ export async function getClientStatement(
   ]);
 
   const globalInvoiced = Number(globalInvoicedRes[0]?.total ?? 0);
+  const globalWrittenOff = Number(globalInvoicedRes[0]?.writtenOff ?? 0);
   const globalPaid = Number(globalPaidRes[0]?.total ?? 0);
   const globalCreditApplied = Number(globalCreditAppliedRes[0]?.total ?? 0);
-  const totalOutstanding = globalInvoiced - globalPaid - globalCreditApplied;
+  const totalOutstanding = globalInvoiced - globalPaid - globalCreditApplied - globalWrittenOff;
 
   // Compute opening balance (balance prior to the statement period)
   let openingBalance = 0;
@@ -1864,6 +1868,8 @@ export interface ClientAgingRow {
   clientId: string;
   clientName: string;
   businessName: string | null;
+  phone?: string | null;
+  divisionId?: string | null;
   totalOutstanding: number;
   current: number;
   bucket_1_14: number;
@@ -1884,6 +1890,8 @@ export async function getClientAgingReport(filters?: { year?: number }): Promise
       c.id                                                        AS client_id,
       c.name                                                      AS client_name,
       c.business_name                                             AS business_name,
+      c.phone                                                     AS phone,
+      c.division_id                                               AS division_id,
       COALESCE(SUM(inv.outstanding), 0)::numeric                 AS total_outstanding,
       COALESCE(SUM(CASE WHEN inv.bucket = 'current'  THEN inv.outstanding ELSE 0 END), 0)::numeric AS current,
       COALESCE(SUM(CASE WHEN inv.bucket = '1_14'     THEN inv.outstanding ELSE 0 END), 0)::numeric AS bucket_1_14,
@@ -1908,7 +1916,7 @@ export async function getClientAgingReport(filters?: { year?: number }): Promise
         AND invoice_date <= timezone('Africa/Johannesburg', now())::date
         ${dateFilter}
     ) inv ON inv.client_id = c.id
-    GROUP BY c.id, c.name, c.business_name
+    GROUP BY c.id, c.name, c.business_name, c.phone, c.division_id
     HAVING COALESCE(SUM(inv.outstanding), 0) > 0
     ORDER BY total_outstanding DESC
   `);
@@ -1917,6 +1925,8 @@ export async function getClientAgingReport(filters?: { year?: number }): Promise
     clientId: r.client_id as string,
     clientName: r.client_name as string,
     businessName: r.business_name as string | null,
+    phone: (r.phone as string | null) ?? null,
+    divisionId: (r.division_id as string | null) ?? null,
     totalOutstanding: Number(r.total_outstanding),
     current: Number(r.current),
     bucket_1_14: Number(r.bucket_1_14),

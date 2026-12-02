@@ -1,6 +1,7 @@
 ---
 import { getCollection } from 'astro:content';
 import Layout from '@/layouts/Layout.astro';
+import UpsellBanner from '@/components/UpsellBanner.astro';
 
 export const prerender = true;
 
@@ -16,7 +17,7 @@ const pageTitle = 'Tender Insights & Compliance Blog | TenderEdge Solutions';
 const pageDescription =
   'Actionable guides and insights on CSD registration, CIDB gradings, B-BBEE affidavits, SBD forms, and public sector tender bidding in South Africa.';
 
-const SITE_URL = 'https://www.tenderedgesolutions.co.za';
+const SITE_URL = 'https://tenderedgesolutions.co.za';
 const canonicalURL = `${SITE_URL}/blog`;
 
 // JSON-LD Breadcrumbs
@@ -185,5 +186,10 @@ const blogSchema = {
         }
       </div>
     </section>
+
+    <UpsellBanner
+      showTemplatesLink={true}
+      whatsappText="Hi, I was reading your tender compliance blog and need help with my tender submission."
+    />
   </div>
 </Layout>

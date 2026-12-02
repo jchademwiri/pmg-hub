@@ -11,6 +11,7 @@ import {
   hasAssetHistory,
 } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 import { postAssetPurchaseJournalEntry } from '@/lib/accounting/posting';
 
 // ── Schema ────────────────────────────────────────────────────────────────────
@@ -47,15 +48,17 @@ type AssetInput = z.input<typeof AssetSchema>;
 export async function createAsset(
   data: AssetInput,
 ): Promise<{ error?: string; warning?: string; id?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const parsed = AssetSchema.safeParse(data);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Validation error' };
     }
-    // Investments are sourced live from Luno — the register never creates
-    // investment rows, so force the kind here regardless of what the client sends.
+    // Fixed assets register only manages physical/fixed assets.
     const v = { ...parsed.data, kind: 'fixed_asset' as const };
 
     const created = await createAssetRow({
@@ -103,16 +106,17 @@ export async function createAsset(
 // ── updateAsset ───────────────────────────────────────────────────────────────
 
 export async function updateAsset(id: string, data: AssetInput): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const parsed = AssetSchema.safeParse(data);
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? 'Validation error' };
     }
-    // Same policy as createAsset: investments are sourced live from Luno, so
-    // an existing row can't be turned into one via update either, regardless
-    // of what the client sends.
+    // Same policy as createAsset: enforce fixed_asset kind on update.
     const v = { ...parsed.data, kind: 'fixed_asset' as const };
 
     await updateAssetRow(id, {
@@ -144,8 +148,12 @@ export async function disposeAsset(
   id: string,
   disposalNotes?: string,
 ): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     await disposeAssetRow(id, disposalNotes);
     revalidatePath('/assets');
     revalidatePath(`/assets/${id}`);
@@ -158,8 +166,12 @@ export async function disposeAsset(
 // ── reactivateAsset ───────────────────────────────────────────────────────────
 
 export async function reactivateAsset(id: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     await reactivateAssetRow(id);
     revalidatePath('/assets');
     revalidatePath(`/assets/${id}`);
@@ -172,9 +184,12 @@ export async function reactivateAsset(id: string): Promise<{ error?: string }> {
 // ── deleteAsset ───────────────────────────────────────────────────────────────
 
 export async function deleteAsset(id: string): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     if (await hasAssetHistory(id)) {
       return {
         error:

@@ -11,12 +11,17 @@ import {
   updateExpenseJournalEntry,
 } from '@/lib/accounting/posting';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 import { uploadReceiptToR2 } from '@/lib/r2';
 import { ExpenseSchema } from './schemas';
 
 export async function createExpense(formData: FormData): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const raw = Object.fromEntries(formData);
     const result = ExpenseSchema.safeParse(raw);
     if (!result.success) {
@@ -38,23 +43,27 @@ export async function createExpense(formData: FormData): Promise<{ error?: strin
       return { error: receiptData.error };
     }
 
-    const [inserted] = await db
-      .insert(expenses)
-      .values({
-        date: parsed.date,
-        divisionId: parsed.divisionId,
-        clientId: parsed.clientId ?? null,
-        category: parsed.category,
-        description: parsed.description ?? null,
-        amount: String(parsed.amount),
-        receiptUrl: receiptData.url ?? null,
-        receiptFileName: receiptData.fileName ?? null,
-        receiptFileSize: receiptData.fileSize ? String(receiptData.fileSize) : null,
-      })
-      .returning({ id: expenses.id });
+    await db.transaction(async (tx) => {
+      const [inserted] = await tx
+        .insert(expenses)
+        .values({
+          date: parsed.date,
+          divisionId: parsed.divisionId,
+          clientId: parsed.clientId ?? null,
+          category: parsed.category,
+          description: parsed.description ?? null,
+          amount: String(parsed.amount),
+          receiptUrl: receiptData.url ?? null,
+          receiptFileName: receiptData.fileName ?? null,
+          receiptFileSize: receiptData.fileSize ? String(receiptData.fileSize) : null,
+        })
+        .returning({ id: expenses.id });
 
-    // Auto-post: Dr Expense / Cr Bank
-    if (inserted) {
+      if (!inserted) {
+        throw new Error('Failed to insert expense record.');
+      }
+
+      // Auto-post: Dr Expense / Cr Bank inside the same transaction
       const journalResult = await postExpenseJournalEntry({
         expenseId: inserted.id,
         amount: parsed.amount,
@@ -62,11 +71,12 @@ export async function createExpense(formData: FormData): Promise<{ error?: strin
         category: parsed.category,
         description: parsed.description || undefined,
         divisionId: parsed.divisionId,
+        tx,
       });
       if (journalResult.error) {
-        console.warn('Expense auto-post warning:', journalResult.error);
+        throw new Error(journalResult.error);
       }
-    }
+    });
 
     revalidatePath('/finance/expenses');
     revalidatePath('/dashboard');
@@ -81,8 +91,12 @@ export async function createExpense(formData: FormData): Promise<{ error?: strin
 }
 
 export async function updateExpense(id: string, formData: FormData): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const raw = Object.fromEntries(formData);
     const result = ExpenseSchema.safeParse(raw);
     if (!result.success) {
@@ -119,16 +133,22 @@ export async function updateExpense(id: string, formData: FormData): Promise<{ e
       updatePayload.receiptFileSize = String(receiptData.fileSize);
     }
 
-    await db.update(expenses).set(updatePayload).where(eq(expenses.id, id));
+    await db.transaction(async (tx) => {
+      await tx.update(expenses).set(updatePayload).where(eq(expenses.id, id));
 
-    // Auto-post: void old entry, post new one
-    await updateExpenseJournalEntry({
-      expenseId: id,
-      newAmount: parsed.amount,
-      date: parsed.date,
-      category: parsed.category,
-      description: parsed.description || undefined,
-      divisionId: parsed.divisionId,
+      // Auto-post: void old entry and post new one atomically
+      const journalResult = await updateExpenseJournalEntry({
+        expenseId: id,
+        newAmount: parsed.amount,
+        date: parsed.date,
+        category: parsed.category,
+        description: parsed.description || undefined,
+        divisionId: parsed.divisionId,
+        tx,
+      });
+      if (journalResult.error) {
+        throw new Error(journalResult.error);
+      }
     });
 
     revalidatePath('/finance/expenses');
@@ -144,8 +164,12 @@ export async function updateExpense(id: string, formData: FormData): Promise<{ e
 }
 
 export async function deleteExpense(id: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const existing = await getExpenseById(id);
     if (!existing) return { error: 'Record not found.' };
 
@@ -153,10 +177,14 @@ export async function deleteExpense(id: string): Promise<{ error?: string }> {
       return { error: 'Cannot delete records from a closed financial period.' };
     }
 
-    // Void the expense journal entry before deleting
-    await voidExpenseJournalEntries(id);
-
-    await db.delete(expenses).where(eq(expenses.id, id));
+    // Void the expense journal entry and delete expense atomically
+    await db.transaction(async (tx) => {
+      const voidRes = await voidExpenseJournalEntries(id, tx);
+      if (voidRes.error) {
+        throw new Error(voidRes.error);
+      }
+      await tx.delete(expenses).where(eq(expenses.id, id));
+    });
     revalidatePath('/finance/expenses');
     revalidatePath('/dashboard');
     revalidatePath('/accounting/journals');

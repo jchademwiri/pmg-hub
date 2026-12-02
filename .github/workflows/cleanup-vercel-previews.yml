@@ -4,16 +4,19 @@ on:
   pull_request:
     types: [closed]
 
+permissions: {}
+
 jobs:
   cleanup:
     name: Purge Preview Deployments
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
     steps:
       - name: Delete Vercel Previews on Branch
         uses: BetaHuhn/delete-vercel-deployment-action@v1
         if: env.VERCEL_TOKEN != ''
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         with:
           token: ${{ secrets.VERCEL_TOKEN }}
           ref: ${{ github.head_ref }}

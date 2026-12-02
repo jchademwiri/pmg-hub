@@ -31,7 +31,7 @@
 
       <!-- Cloudflare Turnstile -->
       {import.meta.env.TURNSTILE_SITE_KEY && (
-        <div class="cf-turnstile" data-sitekey={import.meta.env.TURNSTILE_SITE_KEY} data-action="_turnstile" data-theme="auto"></div>
+        <div class="cf-turnstile" data-sitekey={import.meta.env.TURNSTILE_SITE_KEY} data-action="contact" data-response-field-name="_turnstile" data-theme="auto"></div>
       )}
       <div class="form-group">
         <label for="modal-name">Full Name</label>
@@ -104,6 +104,10 @@
           statusEl.classList.add('success');
           statusEl.textContent = 'Thank you! Your enquiry has been received successfully.';
           modalForm.reset();
+          if (loadedAtEl) {
+            (loadedAtEl as HTMLInputElement).value = new Date().toISOString();
+          }
+          (window as any).turnstile?.reset();
           
           // Auto close modal after 2.5 seconds on success
           setTimeout(() => {
@@ -127,3 +131,173 @@
     });
   }
 </script>
+
+<style>
+  .contact-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    background: rgba(13, 27, 42, 0.75);
+    backdrop-filter: blur(12px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    animation: modalFadeIn 0.3s ease forwards;
+  }
+
+  .contact-modal-container {
+    background: var(--navy-mid);
+    border: 1px solid var(--glass-border);
+    border-radius: 16px;
+    max-width: 500px;
+    width: 100%;
+    position: relative;
+    padding: 40px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    animation: modalSlideUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  .modal-close-btn {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    transition: all 0.2s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px;
+    border-radius: 50%;
+  }
+
+  .modal-close-btn:hover {
+    color: var(--orange);
+    background: rgba(244, 244, 242, 0.05);
+  }
+
+  .modal-header {
+    margin-bottom: 24px;
+    text-align: left;
+  }
+
+  .modal-header h2 {
+    font-family: 'Outfit', sans-serif;
+    font-size: 28px;
+    font-weight: 800;
+    color: var(--white);
+    margin-bottom: 8px;
+    letter-spacing: -0.02em;
+  }
+
+  .modal-desc {
+    font-size: 13.5px;
+    color: var(--muted);
+    line-height: 1.5;
+    font-weight: 300;
+  }
+
+  .modal-form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 0;
+    border: none;
+    background: transparent;
+  }
+
+  .form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .form-group label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  .form-group input,
+  .form-group textarea {
+    background: rgba(13, 27, 42, 0.4);
+    border: 1px solid var(--faint-border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    color: var(--white);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 14px;
+    outline: none;
+    transition: all 0.2s ease;
+  }
+
+  .form-group input::placeholder,
+  .form-group textarea::placeholder {
+    color: rgba(244, 244, 242, 0.25);
+  }
+
+  .form-group input:focus,
+  .form-group textarea:focus {
+    border-color: var(--orange);
+    box-shadow: 0 0 8px rgba(249, 115, 22, 0.15);
+    background: rgba(13, 27, 42, 0.6);
+  }
+
+  .submit-btn {
+    background: var(--orange);
+    color: #fff;
+    font-family: 'Outfit', sans-serif;
+    font-weight: 600;
+    font-size: 14px;
+    padding: 16px;
+    border-radius: 8px;
+    border: none;
+    cursor: pointer;
+    transition: background 0.2s, transform 0.15s;
+    margin-top: 8px;
+  }
+
+  .submit-btn:hover {
+    background: var(--orange-hover);
+  }
+
+  .submit-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .form-status.error {
+    color: #f87171;
+    font-size: 13px;
+  }
+
+  .form-status.success {
+    color: #34d399;
+    font-size: 13px;
+  }
+
+  @keyframes modalFadeIn {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes modalSlideUp {
+    from {
+      transform: translateY(20px);
+      opacity: 0;
+    }
+    to {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+</style>

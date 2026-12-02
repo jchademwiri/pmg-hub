@@ -10,6 +10,7 @@ import {
   recalculateProjectWaterfall,
 } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 
 /**
  * Bulk archive: sets status to 'cancelled' for all selected completed/submitted tenders.
@@ -18,8 +19,12 @@ import { getSessionOrRedirect } from '@/lib/auth';
 export async function bulkArchiveTenders(
   ids: string[],
 ): Promise<{ error?: string; count?: number }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     if (ids.length === 0) return { count: 0 };
 
     const db = getDb();
@@ -52,8 +57,12 @@ export async function bulkArchiveTenders(
 export async function bulkDeleteTenders(
   ids: string[],
 ): Promise<{ error?: string; count?: number }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     if (ids.length === 0) return { count: 0 };
 
     const db = getDb();

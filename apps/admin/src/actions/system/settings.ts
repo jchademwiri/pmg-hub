@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { getDb, organisationSettings, divisionBillingSettings, eq, sql } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 
 // ── Organisation settings ─────────────────────────────────────────────────────
 
@@ -22,9 +23,12 @@ const OrgSettingsSchema = z.object({
 });
 
 export async function updateOrganisationSettings(formData: FormData): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const raw = Object.fromEntries(formData) as Record<string, string>;
     // Treat empty strings as null
     for (const key of Object.keys(raw)) {
@@ -88,9 +92,12 @@ export async function saveDivisionBillingSettings(
   divisionId: string,
   formData: FormData,
 ): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const raw = Object.fromEntries(formData) as Record<string, string>;
     for (const key of Object.keys(raw)) {
       if (raw[key] === '') raw[key] = null as any;

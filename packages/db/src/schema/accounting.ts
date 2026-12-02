@@ -125,6 +125,7 @@ export const journalEntries = pgTable(
   (t) => [
     index('journal_entries_entry_date_idx').on(t.entryDate),
     index('journal_entries_period_idx').on(t.period),
+    index('journal_entries_division_id_idx').on(t.divisionId),
     index('journal_entries_status_idx').on(t.status),
     index('journal_entries_source_idx').on(t.sourceModule, t.sourceTable, t.sourceId),
   ],

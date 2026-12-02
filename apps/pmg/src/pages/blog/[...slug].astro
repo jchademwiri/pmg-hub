@@ -7,7 +7,9 @@ import Footer from '../../components/Footer.astro';
 export const prerender = true;
 
 export async function getStaticPaths() {
-  const posts = await getCollection('blog');
+  const posts = await getCollection('blog', ({ data }) => {
+    return import.meta.env.PROD ? !data.draft : true;
+  });
   return posts.map((post) => ({
     params: { slug: post.id },
     props: { post },
@@ -58,7 +60,7 @@ const articleSchema = {
     url: SITE_URL,
     logo: {
       '@type': 'ImageObject',
-      url: `${SITE_URL}/favicon.svg`,
+      url: `${SITE_URL}/pmg-logo.png`,
     },
   },
 };

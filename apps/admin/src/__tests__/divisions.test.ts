@@ -21,6 +21,8 @@ vi.mock('@/app/actions/divisions', () => ({
 const divisionRowArb = fc.record({
   id: fc.uuid(),
   name: fc.string({ minLength: 1, maxLength: 100 }),
+  totalRevenue: fc.float({ min: 0, max: 999999, noNaN: true }),
+  totalCashCollected: fc.float({ min: 0, max: 999999, noNaN: true }),
   totalIncome: fc.float({ min: 0, max: 999999, noNaN: true }),
   totalExpenses: fc.float({ min: 0, max: 999999, noNaN: true }),
   netProfit: fc.float({ min: -999999, max: 999999, noNaN: true }),
@@ -110,6 +112,8 @@ describe('getDivisionsWithStats - Property 2: zero defaults for divisions with n
         fc.record({
           id: fc.uuid(),
           name: fc.string({ minLength: 1, maxLength: 100 }),
+          totalRevenue: fc.constant(0),
+          totalCashCollected: fc.constant(0),
           totalIncome: fc.constant(0),
           totalExpenses: fc.constant(0),
           netProfit: fc.constant(0),
@@ -183,6 +187,8 @@ describe('createDivision - Property 4: round-trip with valid name', () => {
         const createdRow = {
           id: 'some-id',
           name,
+          totalRevenue: 0,
+          totalCashCollected: 0,
           totalIncome: 0,
           totalExpenses: 0,
           netProfit: 0,
@@ -231,6 +237,8 @@ describe('updateDivision - Property 5: round-trip with valid name', () => {
           const updatedRow = {
             id,
             name: newName,
+            totalRevenue: 0,
+            totalCashCollected: 0,
             totalIncome: 0,
             totalExpenses: 0,
             netProfit: 0,
@@ -431,6 +439,8 @@ describe('getDivisionsWithStats after createDivision - Property 10: new division
           const newRow = {
             id: 'new-division-id',
             name: newName,
+            totalRevenue: 0,
+            totalCashCollected: 0,
             totalIncome: 0,
             totalExpenses: 0,
             netProfit: 0,

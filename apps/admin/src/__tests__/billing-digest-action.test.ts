@@ -111,9 +111,9 @@ vi.mock('@pmg/db', () => {
   };
 });
 
-import { generateAndSendBillingDigest } from '@/actions/billing/digest';
+import { runBillingDigestInternal } from '@/lib/cron/internal-runners';
 
-describe('generateAndSendBillingDigest - Skip & Clutter Prevention', () => {
+describe('runBillingDigestInternal - Skip & Clutter Prevention', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     state.mockSelectResult = [];
@@ -124,7 +124,7 @@ describe('generateAndSendBillingDigest - Skip & Clutter Prevention', () => {
     // When DB returns empty rows for audit logs and invoices
     state.mockSelectResult = [];
 
-    const result = await generateAndSendBillingDigest('2026-10-18', { isInternal: true });
+    const result = await runBillingDigestInternal('2026-10-18');
 
     expect(result.success).toBe(true);
     expect(result.message).toContain('Digest notification skipped to avoid inbox clutter');
@@ -137,9 +137,8 @@ describe('generateAndSendBillingDigest - Skip & Clutter Prevention', () => {
   it('sends digest when force: true is provided even if 0 emails were dispatched', async () => {
     state.mockSelectResult = [];
 
-    const result = await generateAndSendBillingDigest('2026-10-18', {
+    const result = await runBillingDigestInternal('2026-10-18', {
       force: true,
-      isInternal: true,
     });
 
     expect(result.success).toBe(true);
@@ -173,7 +172,7 @@ describe('generateAndSendBillingDigest - Skip & Clutter Prevention', () => {
       [{ id: 'user-admin-1' }], // 5. fallback admin user
     ];
 
-    const result = await generateAndSendBillingDigest('2026-10-18', { isInternal: true });
+    const result = await runBillingDigestInternal('2026-10-18');
 
     expect(result.success).toBe(true);
     expect(result.dispatchesCount).toBe(1);

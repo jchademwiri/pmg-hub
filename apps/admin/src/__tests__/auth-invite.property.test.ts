@@ -59,11 +59,13 @@ vi.mock('@/lib/auth', () => ({
 
 // ─── Mock resend ──────────────────────────────────────────────────────────────
 vi.mock('resend', () => ({
-  Resend: vi.fn().mockImplementation(() => ({
-    emails: {
-      send: mockResendSend,
-    },
-  })),
+  Resend: vi.fn().mockImplementation(function () {
+    return {
+      emails: {
+        send: mockResendSend,
+      },
+    };
+  }),
 }));
 
 // ─── Captured insert values ───────────────────────────────────────────────────
@@ -170,6 +172,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 beforeEach(() => {
   vi.clearAllMocks();
   process.env.BETTER_AUTH_URL = 'http://localhost:3000';
+  process.env.PMG_RESEND_API_KEY = 're_test_key';
   capturedInsertValues = null;
   mockDbInsert.mockResolvedValue(undefined);
   mockDbSelect.mockResolvedValue([]);

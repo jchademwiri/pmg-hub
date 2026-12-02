@@ -3,14 +3,17 @@ import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { magicLink } from 'better-auth/plugins';
 import { createAuthMiddleware, APIError } from 'better-auth/api';
+import { headers } from 'next/headers';
 import { getDb, clients, user, eq, and } from '@pmg/db';
 import React from 'react';
 import {
   createEmailClient,
   MagicLinkEmail,
-  DEFAULT_EMAIL_FROM,
-  DEFAULT_REPLY_TO,
+  BRAND_REPLY_TO,
+  resolveDefaultFromEmail,
+  resolveResendApiKey,
 } from '@pmg/emails';
+import { resolveAllowedPortalOrigin, resolvePortalBrandByHost } from './brand';
 
 const getBaseURL = () => {
   // Helper to check if a URL contains localhost or 127.0.0.1
@@ -52,14 +55,18 @@ export const portalAuth = betterAuth({
     'https://portal.playhousemedia.co.za',
     'https://portal.tenderedgesolutions.co.za',
     'https://client.playhousemedia.co.za',
-    'http://localhost:3000',
-    'http://localhost:3001',
-    'http://localhost:3002',
-    'http://127.0.0.1:3000',
-    'http://127.0.0.1:3001',
-    'http://127.0.0.1:3002',
-    'http://192.168.0.190:3000',
-    'http://192.168.0.190:3001',
+    ...(process.env.NODE_ENV !== 'production'
+      ? [
+          'http://localhost:3000',
+          'http://localhost:3001',
+          'http://localhost:3002',
+          'http://127.0.0.1:3000',
+          'http://127.0.0.1:3001',
+          'http://127.0.0.1:3002',
+          'http://192.168.0.190:3000',
+          'http://192.168.0.190:3001',
+        ]
+      : []),
   ],
   database: drizzleAdapter(getDb(), { provider: 'pg' }),
 
@@ -70,28 +77,58 @@ export const portalAuth = betterAuth({
   plugins: [
     magicLink({
       expiresIn: 600, // 10 minutes in seconds
-      sendMagicLink: async ({ email, url }) => {
-        if (process.env.NODE_ENV !== 'production') {
-          console.log(`\n🔗 [DEV AUTH] Magic Link for ${email}:\n${url}\n`);
+      sendMagicLink: async ({ email, url }, request) => {
+        let reqHost: string | null =
+          request?.headers?.get('x-forwarded-host') || request?.headers?.get('host') || null;
+        if (!reqHost) {
+          try {
+            const h = await headers();
+            reqHost = h.get('x-forwarded-host') || h.get('host');
+          } catch {
+            // headers() unavailable outside request context
+          }
         }
+
+        const brand = resolvePortalBrandByHost(reqHost);
+        const allowedOrigin = resolveAllowedPortalOrigin(reqHost);
+        let magicLinkUrl = url;
+        if (allowedOrigin) {
+          try {
+            const parsed = new URL(url);
+            magicLinkUrl = `${allowedOrigin}${parsed.pathname}${parsed.search}`;
+          } catch {
+            magicLinkUrl = url;
+          }
+        }
+
+        if (process.env.NODE_ENV !== 'production') {
+          console.log(`\n🔗 [DEV AUTH] Magic Link for ${email}:\n${magicLinkUrl}\n`);
+        }
+
         try {
+          const apiKey = resolveResendApiKey(brand.companyName);
+          if (!apiKey) {
+            throw new APIError('INTERNAL_SERVER_ERROR', { message: 'Failed to send email' });
+          }
+
+          const fromEmail = resolveDefaultFromEmail(brand.companyName);
           const emailClient = createEmailClient({
-            apiKey: process.env.PMG_RESEND_API_KEY!,
-            from: `PMG Billing <${DEFAULT_EMAIL_FROM}>`,
-            adminEmail: DEFAULT_EMAIL_FROM,
+            apiKey,
+            from: `${brand.companyName} <${fromEmail}>`,
+            adminEmail: fromEmail,
           });
 
           const { error } = await emailClient({
             to: email,
-            subject: 'Access your PMG Billing Portal',
+            subject: `Access your ${brand.portalTitle}`,
             react: React.createElement(MagicLinkEmail, {
-              url,
+              url: magicLinkUrl,
               expiresIn: '10 minutes',
-              companyName: 'Playhouse Media Group',
-              primaryColor: '#2563eb', // blue-600
-              websiteUrl: 'https://playhousemedia.co.za',
+              companyName: brand.companyName,
+              primaryColor: brand.primaryColorHex,
+              websiteUrl: brand.websiteUrl,
             }),
-            replyTo: DEFAULT_REPLY_TO,
+            replyTo: BRAND_REPLY_TO[brand.key],
           });
 
           if (error) {
@@ -125,7 +162,11 @@ export const portalAuth = betterAuth({
         // Also check if they are an admin/super_admin in the user table
         const [adminUser] = await db.select().from(user).where(eq(user.email, email)).limit(1);
 
-        if (!adminUser || !['admin', 'super_admin'].includes(adminUser.role || '')) {
+        if (
+          !adminUser ||
+          adminUser.isActive === false ||
+          !['admin', 'super_admin'].includes(adminUser.role || '')
+        ) {
           throw new APIError('FORBIDDEN', {
             message: 'No active client account found for this email.',
           });

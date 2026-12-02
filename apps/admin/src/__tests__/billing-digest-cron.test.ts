@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { GET } from '@/app/api/cron/billing-digest/route';
-import * as digestActions from '@/actions/billing/digest';
+import * as internalRunners from '@/lib/cron/internal-runners';
 import * as cronAuth from '@/lib/cron-auth';
 import { PRIMARY_DIGEST_EMAIL, SECONDARY_DIGEST_CC } from '@pmg/emails';
 
@@ -28,9 +28,9 @@ describe('Billing Digest Cron Route & Configuration', () => {
     expect(res.status).toBe(401);
   });
 
-  it('passes isInternal: true to generateAndSendBillingDigest and returns 200 on success', async () => {
+  it('invokes runBillingDigestInternal and returns 200 on success', async () => {
     vi.spyOn(cronAuth, 'authorizeCronRequest').mockReturnValue(null);
-    const digestSpy = vi.spyOn(digestActions, 'generateAndSendBillingDigest').mockResolvedValue({
+    const digestSpy = vi.spyOn(internalRunners, 'runBillingDigestInternal').mockResolvedValue({
       success: true,
       dispatchesCount: 2,
       skippedCount: 1,
@@ -47,12 +47,12 @@ describe('Billing Digest Cron Route & Configuration', () => {
     expect(body.dispatchesCount).toBe(2);
     expect(body.skippedCount).toBe(1);
     expect(body.errorsCount).toBe(0);
-    expect(digestSpy).toHaveBeenCalledWith(undefined, { isInternal: true });
+    expect(digestSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('returns HTTP 500 if generateAndSendBillingDigest reports an error', async () => {
+  it('returns HTTP 500 if runBillingDigestInternal reports an error', async () => {
     vi.spyOn(cronAuth, 'authorizeCronRequest').mockReturnValue(null);
-    vi.spyOn(digestActions, 'generateAndSendBillingDigest').mockResolvedValue({
+    vi.spyOn(internalRunners, 'runBillingDigestInternal').mockResolvedValue({
       success: false,
       error: 'Resend API key missing or invalid',
       dispatchesCount: 0,
@@ -71,7 +71,7 @@ describe('Billing Digest Cron Route & Configuration', () => {
 
   it('handles unexpected exceptions gracefully with HTTP 500 and structured json', async () => {
     vi.spyOn(cronAuth, 'authorizeCronRequest').mockReturnValue(null);
-    vi.spyOn(digestActions, 'generateAndSendBillingDigest').mockRejectedValue(
+    vi.spyOn(internalRunners, 'runBillingDigestInternal').mockRejectedValue(
       new Error('Database connection failed'),
     );
 

@@ -1,5 +1,5 @@
 {
-  "$schema": "https://v2-9-6.turborepo.dev/schema.json",
+  "$schema": "https://turborepo.dev/schema.json",
   "ui": "tui",
   "tasks": {
     "build": {
@@ -45,7 +45,19 @@
         "UPSTASH_REDIS_REST_TOKEN",
         "QSTASH_TOKEN",
         "QSTASH_CURRENT_SIGNING_KEY",
-        "QSTASH_NEXT_SIGNING_KEY"
+        "QSTASH_NEXT_SIGNING_KEY",
+        "PORTAL_AUTH_URL",
+        "IMPERSONATION_SHARED_SECRET",
+        "baseURL",
+        "GOOGLE_GENERATIVE_AI_API_KEY",
+        "TURNSTILE_SITE_KEY",
+        "TURNSTILE_SECRET_KEY",
+        "ADMIN_ACTION_PASSWORD",
+        "DISABLE_PORTAL_AUTH",
+        "NEXT_PUBLIC_APP_VERSION",
+        "PUBLIC_GA_MEASUREMENT_ID",
+        "QUICK_SNAP_PIN",
+        "QUICK_SNAP_SECRET"
       ]
     },
     "lint": {

@@ -1,18 +1,12 @@
 import * as React from 'react';
-import { getPortalSessionOrRedirect } from '@/lib/portal-session';
-import {
-  getDb,
-  quotations,
-  billingLineItems,
-  divisions,
-  divisionBillingSettings,
-  eq,
-  and,
-} from '@pmg/db';
+import { getScopedPortalDb } from '@/lib/portal-session';
+import { quotations, billingLineItems, divisions, divisionBillingSettings, eq, and } from '@pmg/db';
 import { notFound } from 'next/navigation';
 import { BillingDocumentView } from '@/components/billing-document-view';
 import { QuoteActionsClient } from './quote-actions-client';
 import { CheckCircle2, XCircle } from 'lucide-react';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function formatDate(d: string | Date) {
   const date = typeof d === 'string' ? new Date(d) : d;
@@ -24,37 +18,50 @@ interface PageProps {
 }
 
 export default async function QuoteDetailPage({ params }: PageProps) {
-  const { client } = await getPortalSessionOrRedirect();
+  const { client, run } = await getScopedPortalDb();
   const { id } = await params;
-  const db = getDb();
-
-  // Fetch the quote
-  const [quote] = await db
-    .select()
-    .from(quotations)
-    .where(and(eq(quotations.id, id), eq(quotations.clientId, client.id)))
-    .limit(1);
-
-  if (!quote || quote.status === 'draft') {
+  if (!UUID_RE.test(id)) {
     notFound();
   }
 
-  // Fetch division details and line items in parallel
-  const [[division], [divSettings], lineItems] = await Promise.all([
-    db.select().from(divisions).where(eq(divisions.id, quote.divisionId)).limit(1),
-    db
+  const data = await run(async (db) => {
+    const [quote] = await db
       .select()
-      .from(divisionBillingSettings)
-      .where(eq(divisionBillingSettings.divisionId, quote.divisionId))
-      .limit(1),
-    db
-      .select()
-      .from(billingLineItems)
-      .where(
-        and(eq(billingLineItems.documentType, 'quote'), eq(billingLineItems.documentId, quote.id)),
-      )
-      .orderBy(billingLineItems.sortOrder),
-  ]);
+      .from(quotations)
+      .where(and(eq(quotations.id, id), eq(quotations.clientId, client.id)))
+      .limit(1);
+
+    if (!quote || quote.status === 'draft') {
+      return null;
+    }
+
+    const [[division], [divSettings], lineItems] = await Promise.all([
+      db.select().from(divisions).where(eq(divisions.id, quote.divisionId)).limit(1),
+      db
+        .select()
+        .from(divisionBillingSettings)
+        .where(eq(divisionBillingSettings.divisionId, quote.divisionId))
+        .limit(1),
+      db
+        .select()
+        .from(billingLineItems)
+        .where(
+          and(
+            eq(billingLineItems.documentType, 'quote'),
+            eq(billingLineItems.documentId, quote.id),
+          ),
+        )
+        .orderBy(billingLineItems.sortOrder),
+    ]);
+
+    return { quote, division, divSettings, lineItems };
+  });
+
+  if (!data) {
+    notFound();
+  }
+
+  const { quote, division, divSettings, lineItems } = data;
 
   // Construct Status Banner
   let statusBanner: React.ReactNode = null;

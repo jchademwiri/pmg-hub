@@ -14,7 +14,6 @@ import { StickyPageHeader } from '@/components/ui/sticky-page-header';
 import { ReportKpiStrip } from '@/components/reports/report-kpi-strip';
 import { ReportsTabs } from '@/components/reports/reports-tabs';
 import { fmtMonthYear, getSASTParts } from '@/lib/format';
-import { getActiveRates } from '@pmg/db';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Reports & Insights' };
@@ -46,54 +45,41 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
   const currentMonthLabel = fmtMonthYear(new Date(sastYear, sastMonth, 1));
   const previousMonthLabel = fmtMonthYear(new Date(sastYear, sastMonth - 1, 1));
 
-  const [
-    years,
-    momData,
-    budgetChartSeries,
-    expensesByCategory,
-    monthlyFinancials,
-    ledgerBalances,
-    activeRates,
-  ] = await Promise.all([
-    getDistinctReportYears().catch((e) => {
-      console.error('getDistinctReportYears failed:', e);
-      return [] as number[];
-    }),
-    getMoMChartData().catch((e) => {
-      console.error('getMoMChartData failed:', e);
-      return [];
-    }),
-    getBudgetChartSeriesForYear(year).catch((e) => {
-      console.error('getBudgetChartSeriesForYear failed:', e);
-      return [];
-    }),
-    getExpensesByCategory(year).catch((e) => {
-      console.error('getExpensesByCategory failed:', e);
-      return [];
-    }),
-    getMonthlyFinancialsSeriesForYear(year).catch((e) => {
-      console.error('getMonthlyFinancialsSeriesForYear failed:', e);
-      return [];
-    }),
-    getLedgerBalances().catch((e) => {
-      console.error('getLedgerBalances failed:', e);
-      return undefined;
-    }),
-    getActiveRates().catch((e) => {
-      console.error('getActiveRates failed:', e);
-      return { pmg_share: 0.25 };
-    }),
-  ]);
-
-  const pmgShareRate = activeRates?.pmg_share ?? 0.25;
+  const [years, momData, budgetChartSeries, expensesByCategory, monthlyFinancials, ledgerBalances] =
+    await Promise.all([
+      getDistinctReportYears().catch((e) => {
+        console.error('getDistinctReportYears failed:', e);
+        return [] as number[];
+      }),
+      getMoMChartData().catch((e) => {
+        console.error('getMoMChartData failed:', e);
+        return [];
+      }),
+      getBudgetChartSeriesForYear(year).catch((e) => {
+        console.error('getBudgetChartSeriesForYear failed:', e);
+        return [];
+      }),
+      getExpensesByCategory(year).catch((e) => {
+        console.error('getExpensesByCategory failed:', e);
+        return [];
+      }),
+      getMonthlyFinancialsSeriesForYear(year).catch((e) => {
+        console.error('getMonthlyFinancialsSeriesForYear failed:', e);
+        return [];
+      }),
+      getLedgerBalances().catch((e) => {
+        console.error('getLedgerBalances failed:', e);
+        return undefined;
+      }),
+    ]);
 
   const hasData =
     momData.length > 0 || budgetChartSeries.length > 0 || expensesByCategory.length > 0;
 
   const annualRevenue = monthlyFinancials.reduce((s, m) => s + m.revenue, 0);
+  const annualCashCollected = budgetChartSeries.reduce((s, m) => s + m.revenue, 0);
   const annualExpenses = monthlyFinancials.reduce((s, m) => s + m.expenses, 0);
   const annualProfit = annualRevenue - annualExpenses;
-  const annualPmgShare = Math.max(0, annualProfit) * pmgShareRate;
 
   return (
     <div className="flex flex-col gap-6">
@@ -113,12 +99,11 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
           <ReportKpiStrip
             data={{
               revenue: annualRevenue,
+              cashCollected: annualCashCollected,
               expenses: annualExpenses,
-              pmgShare: annualPmgShare,
               profitPool: annualProfit,
               monthlyRevenue: monthlyFinancials.map((m) => m.revenue),
               monthlyExpenses: monthlyFinancials.map((m) => m.expenses),
-              pmgShareRate,
             }}
           />
           <ReportsTabs
@@ -131,7 +116,6 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
             currentMonthLabel={currentMonthLabel}
             previousMonthLabel={previousMonthLabel}
             ledgerBalances={ledgerBalances}
-            pmgShareRate={pmgShareRate}
           />
         </div>
       ) : (

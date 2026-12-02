@@ -4,7 +4,11 @@ import * as authLib from '@/lib/auth';
 import * as accountingPdf from '@pmg/accounting/server-accounting-pdf';
 
 vi.mock('@/lib/auth', () => ({
-  getSessionOrRedirect: vi.fn(),
+  auth: {
+    api: {
+      getSession: vi.fn(),
+    },
+  },
   requireRole: vi.fn(),
 }));
 
@@ -26,8 +30,18 @@ describe('Accounting Export API Route (GET /api/accounting/export/[type])', () =
     vi.clearAllMocks();
   });
 
+  it('returns 401 Unauthorized when unauthenticated', async () => {
+    vi.mocked(authLib.auth.api.getSession).mockResolvedValueOnce(null as any);
+
+    const req = new Request('http://localhost:3000/api/accounting/export/profit-and-loss');
+    const params = Promise.resolve({ type: 'profit-and-loss' });
+    const res = await GET(req, { params });
+
+    expect(res.status).toBe(401);
+  });
+
   it('returns 403 Forbidden when user is not admin', async () => {
-    vi.mocked(authLib.getSessionOrRedirect).mockResolvedValueOnce(mockAdminSession as any);
+    vi.mocked(authLib.auth.api.getSession).mockResolvedValueOnce(mockAdminSession as any);
     vi.mocked(authLib.requireRole).mockReturnValueOnce(false);
 
     const req = new Request('http://localhost:3000/api/accounting/export/profit-and-loss');
@@ -38,7 +52,7 @@ describe('Accounting Export API Route (GET /api/accounting/export/[type])', () =
   });
 
   it('returns 404 for unknown report type', async () => {
-    vi.mocked(authLib.getSessionOrRedirect).mockResolvedValueOnce(mockAdminSession as any);
+    vi.mocked(authLib.auth.api.getSession).mockResolvedValueOnce(mockAdminSession as any);
     vi.mocked(authLib.requireRole).mockReturnValueOnce(true);
 
     const req = new Request('http://localhost:3000/api/accounting/export/invalid-type');
@@ -51,7 +65,7 @@ describe('Accounting Export API Route (GET /api/accounting/export/[type])', () =
   });
 
   it('returns 400 when generateAccountingPdf returns validation error', async () => {
-    vi.mocked(authLib.getSessionOrRedirect).mockResolvedValueOnce(mockAdminSession as any);
+    vi.mocked(authLib.auth.api.getSession).mockResolvedValueOnce(mockAdminSession as any);
     vi.mocked(authLib.requireRole).mockReturnValueOnce(true);
     vi.mocked(accountingPdf.generateAccountingPdf).mockResolvedValueOnce({
       error: 'Select a period or an account before exporting the General Ledger',
@@ -67,7 +81,7 @@ describe('Accounting Export API Route (GET /api/accounting/export/[type])', () =
   });
 
   it('returns 200 with PDF content when report generation succeeds', async () => {
-    vi.mocked(authLib.getSessionOrRedirect).mockResolvedValueOnce(mockAdminSession as any);
+    vi.mocked(authLib.auth.api.getSession).mockResolvedValueOnce(mockAdminSession as any);
     vi.mocked(authLib.requireRole).mockReturnValueOnce(true);
     const dummyPdfBuffer = Buffer.from('%PDF-1.4 test stream');
     vi.mocked(accountingPdf.generateAccountingPdf).mockResolvedValueOnce({

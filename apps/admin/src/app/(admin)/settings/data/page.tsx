@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import { redirect } from 'next/navigation';
+import { getSessionOrRedirect, requireRole } from '@/lib/auth';
 import { Database, Download, CloudUpload, Clock } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -12,6 +14,11 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Data & Exports Settings' };
 
 export default async function DataSettingsPage() {
+  const session = await getSessionOrRedirect();
+  if (!requireRole(session, 'super_admin')) {
+    redirect('/dashboard');
+  }
+
   const backupStorage = getBackupStorageStatus();
   const backups = backupStorage.configured ? await listDatabaseBackups().catch(() => []) : [];
 

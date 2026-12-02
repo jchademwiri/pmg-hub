@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { getPortalSessionOrRedirect } from '@/lib/portal-session';
-import { getDb, quotations } from '@pmg/db';
+import { getScopedPortalDb } from '@/lib/portal-session';
+import { quotations } from '@pmg/db';
 import { eq, and, ne, desc } from 'drizzle-orm';
 import { Card, CardContent } from '@/components/ui/card';
 import { FileSpreadsheet } from 'lucide-react';
@@ -24,16 +24,18 @@ interface PageProps {
 }
 
 export default async function QuotesPage({ searchParams }: PageProps) {
-  const { client } = await getPortalSessionOrRedirect();
+  const { client, run } = await getScopedPortalDb();
   const { status } = await searchParams;
-  const db = getDb();
 
-  // Fetch quotes (excluding drafts)
-  const allQuotes = await db
-    .select()
-    .from(quotations)
-    .where(and(eq(quotations.clientId, client.id), ne(quotations.status, 'draft')))
-    .orderBy(desc(quotations.quoteDate));
+  // Fetch quotes within RLS client context (capped)
+  const allQuotes = await run((db) =>
+    db
+      .select()
+      .from(quotations)
+      .where(and(eq(quotations.clientId, client.id), ne(quotations.status, 'draft')))
+      .orderBy(desc(quotations.quoteDate))
+      .limit(500),
+  );
 
   // Filter based on query param
   const filteredQuotes = allQuotes.filter((q) => {

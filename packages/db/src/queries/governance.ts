@@ -220,6 +220,7 @@ export async function getGovernanceOverview(
           and(
             eq(journalEntries.status, 'posted'),
             eq(chartAccounts.type, 'revenue'),
+            sql`${chartAccounts.code} != '4030'`,
             sql`${journalEntries.entryDate} >= ${rollingStartDate}`,
             sql`${journalEntries.entryDate} <= ${todayIso}`,
           ),

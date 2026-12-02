@@ -2,6 +2,7 @@
 import Analytics from '@vercel/analytics/astro';
 import SpeedInsights from '@vercel/speed-insights/astro';
 import GoogleAnalytics from '../components/GoogleAnalytics.astro';
+import ContactModal from '../components/ContactModal.astro';
 import '../styles/global.css';
 
 interface Props {
@@ -20,8 +21,13 @@ const {
   canonical,
 } = Astro.props;
 
-const siteUrl =
+const rawSiteUrl =
   canonical ?? (Astro.site ? new URL(Astro.url.pathname, Astro.site).href : Astro.url.href);
+const normalizedUrl = new URL(rawSiteUrl);
+if (normalizedUrl.pathname.length > 1 && normalizedUrl.pathname.endsWith('/')) {
+  normalizedUrl.pathname = normalizedUrl.pathname.slice(0, -1);
+}
+const siteUrl = normalizedUrl.href;
 const ogImage = new URL(image, Astro.site ?? siteUrl);
 const OG_IMAGE_ALT = 'Playhouse Media Group - Holding Company, Centurion, Gauteng';
 
@@ -30,7 +36,7 @@ const organizationSchema = {
   '@type': 'Organization',
   name: 'Playhouse Media Group',
   url: 'https://playhousemedia.co.za',
-  logo: 'https://playhousemedia.co.za/favicon.svg',
+  logo: 'https://playhousemedia.co.za/pmg-logo.png',
   description,
   telephone: '+27740491433',
   email: 'info@playhousemedia.co.za',
@@ -63,6 +69,10 @@ const organizationSchema = {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
     <meta name="generator" content={Astro.generator} />
     <meta name="theme-color" content="#0d1b2a" />
 
@@ -108,5 +118,45 @@ const organizationSchema = {
   </head>
   <body class="pmg-body">
     <slot />
+    <ContactModal />
+    <script>
+      const modal = document.querySelector('[data-contact-modal]') as HTMLDivElement | null;
+      const openButtons = document.querySelectorAll('[data-open-contact-modal]');
+      const closeButtons = document.querySelectorAll('[data-close-contact-modal]');
+
+      if (modal) {
+        const openModal = () => {
+          modal.style.display = 'flex';
+          document.body.style.overflow = 'hidden';
+        };
+
+        const closeModal = () => {
+          modal.style.display = 'none';
+          document.body.style.overflow = '';
+        };
+
+        openButtons.forEach((btn) => btn.addEventListener('click', openModal));
+        closeButtons.forEach((btn) => btn.addEventListener('click', closeModal));
+        modal.addEventListener('click', (e) => {
+          if (e.target === modal) closeModal();
+        });
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && modal.style.display === 'flex') closeModal();
+        });
+      }
+
+      const header = document.querySelector('.site-header');
+      if (header) {
+        const handleScroll = () => {
+          if (window.scrollY > 20) {
+            header.classList.add('scrolled');
+          } else {
+            header.classList.remove('scrolled');
+          }
+        };
+        window.addEventListener('scroll', handleScroll, { passive: true });
+        handleScroll();
+      }
+    </script>
   </body>
 </html>

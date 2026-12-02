@@ -33,6 +33,7 @@ import { randomUUID } from 'crypto';
 import {
   getDb,
   chartAccounts,
+  expenseCategories,
   journalEntries,
   journalLines,
   expenses,
@@ -48,7 +49,8 @@ import {
   ACCOUNT_RATES,
   getNextJournalEntryNumber,
   ensureOpenPeriod,
-  reopenPeriod,
+  getCurrentOpenPeriod,
+  getUnpostedExpensesReconciliation,
   getTrialBalance,
   upsertBankReconciliation,
   type BankAccountCode,
@@ -95,7 +97,7 @@ const EXPENSE_ACCOUNT_MAP: { keywords: string[]; code: string }[] = [
   { keywords: ['reinvest', 'growth', 'development'], code: '5130' },
 ];
 
-function findExpenseAccountCode(category: string): string {
+export function findExpenseAccountCode(category: string): string {
   const lower = category.toLowerCase();
   for (const mapping of EXPENSE_ACCOUNT_MAP) {
     if (mapping.keywords.some((kw) => lower.includes(kw))) {
@@ -103,6 +105,39 @@ function findExpenseAccountCode(category: string): string {
     }
   }
   return MISC_EXPENSE_CODE;
+}
+
+/**
+ * Resolves the expense GL chart account for a given category name:
+ * 1. Checks `expense_categories.chart_account_id` first (explicit mapping).
+ * 2. Falls back to keyword-based `findExpenseAccountCode(category)` when unmapped.
+ */
+async function resolveExpenseChartAccount(
+  category: string,
+  db: any,
+): Promise<{ account: ChartAccount | undefined; resolvedCode: string }> {
+  const mappedRows = await db
+    .select({
+      account: chartAccounts,
+    })
+    .from(expenseCategories)
+    .innerJoin(chartAccounts, eq(expenseCategories.chartAccountId, chartAccounts.id))
+    .where(eq(expenseCategories.name, category))
+    .limit(1);
+
+  const explicitAccount = mappedRows[0]?.account as ChartAccount | undefined;
+  if (
+    explicitAccount &&
+    explicitAccount.isActive &&
+    explicitAccount.isPostingAccount &&
+    explicitAccount.type === 'expense'
+  ) {
+    return { account: explicitAccount, resolvedCode: explicitAccount.code };
+  }
+
+  const fallbackCode = findExpenseAccountCode(category);
+  const fallbackMap = await getAccountsByCode([fallbackCode], db);
+  return { account: fallbackMap.get(fallbackCode), resolvedCode: fallbackCode };
 }
 
 // ── Look up accounts by code ───────────────────────────────────────────────
@@ -142,15 +177,13 @@ async function formatDivisionDescription(
 
 /**
  * Creates and auto-posts double-entry journal entries when a payment is received.
- * Uses db.batch() for atomicity — all inserts fire in a single HTTP round trip.
  *
  * Entry 1 – Cash receipt (clearing AR):
  *   Dr Business Cheque Account (1010)  = full amount
  *   Cr Accounts Receivable (1100)      = full amount
  *
- * Entry 2 – PMG Share transfer to savings (cash movement):
- *   Dr Savings Account (1020)          = amount × 25%
- *   Cr Business Cheque Account (1010)  = amount × 25%
+ * Note: PMG Share (25%) auto-transfer (Entry 2: Dr 1020 / Cr 1010) is deprecated.
+ * `pmgShareAmount` defaults to 0. Manual bank transfers remain available via /finance/banking.
  */
 export async function postPaymentJournalEntries(data: {
   incomeId: string;
@@ -198,10 +231,9 @@ export async function postPaymentJournalEntries(data: {
     const entry1Line2Id = randomUUID();
 
     // ── Execute all inserts atomically in a transaction ────────────────────
+    // PMG Share (25%) is deprecated — default to 0 so no auto 1010 -> 1020 transfer is posted.
     const pmgShareAmount =
-      data.pmgShareAmount !== undefined
-        ? Math.round(data.pmgShareAmount * 100) / 100
-        : Math.round(amount * ACCOUNT_RATES.pmg_share * 100) / 100;
+      data.pmgShareAmount !== undefined ? Math.round(data.pmgShareAmount * 100) / 100 : 0;
 
     const runInsideTx = async (tx: any) => {
       const entryNumber1 = await getNextJournalEntryNumber(tx, date);
@@ -376,9 +408,10 @@ export async function updatePaymentJournalEntries(data: {
   date: string;
   description: string;
   divisionId: string;
+  tx?: any;
 }): Promise<{ error?: string }> {
   try {
-    await getDb().transaction(async (tx) => {
+    const runUpdate = async (tx: any) => {
       await voidPaymentJournalEntries(data.incomeId, tx);
 
       const result = await postPaymentJournalEntries({
@@ -397,7 +430,13 @@ export async function updatePaymentJournalEntries(data: {
       if (result.error) {
         throw new Error(result.error);
       }
-    });
+    };
+
+    if (data.tx) {
+      await runUpdate(data.tx);
+    } else {
+      await getDb().transaction(runUpdate);
+    }
 
     return {};
   } catch (err) {
@@ -435,18 +474,16 @@ export async function postInvoiceIssueJournalEntry(data: {
   tx?: any;
 }): Promise<{ error?: string; entryId?: string }> {
   try {
-    const { invoiceId, amount, subtotal, vatAmount, vatEnabled, date, description, divisionId } =
-      data;
+    const { invoiceId, amount, vatAmount, vatEnabled, date, description, divisionId } = data;
 
     if (amount <= 0) return { error: 'Invoice amount must be positive.' };
 
     const period = date.slice(0, 7);
-    let p = await ensureOpenPeriod(period, data.tx);
-    if (p.status === 'locked')
-      return { error: `Accounting period ${period} is permanently locked.` };
-    if (p.status === 'closed') {
-      await reopenPeriod(period, data.tx);
-      p = await ensureOpenPeriod(period, data.tx);
+    const p = await ensureOpenPeriod(period, data.tx);
+    if (p.status !== 'open') {
+      return {
+        error: `Accounting period ${period} is ${p.status}. Reopen the period explicitly before posting.`,
+      };
     }
 
     const db = data.tx || getDb();
@@ -496,25 +533,38 @@ export async function postInvoiceIssueJournalEntry(data: {
         createdBy: 'system',
       });
 
+      const totalCents = Math.round(amount * 100);
+      const vatCents = isVatActive ? Math.round((vatAmount || 0) * 100) : 0;
+      const netRevenueCents = totalCents - vatCents;
+
+      if (
+        isVatActive &&
+        vatOutput &&
+        (netRevenueCents < 0 || netRevenueCents + vatCents !== totalCents)
+      ) {
+        throw new Error(
+          `Invoice journal entry unbalanced: DR ${totalCents}c != CR ${netRevenueCents + vatCents}c.`,
+        );
+      }
+
       // Dr Accounts Receivable (Total)
       await tx.insert(journalLines).values({
         id: randomUUID(),
         journalEntryId: entryId,
         accountId: accountsReceivable.id,
-        debit: String(amount.toFixed(2)),
+        debit: (totalCents / 100).toFixed(2),
         credit: null,
         description: `AR – ${description || 'Invoice issued'}`,
       });
 
       if (isVatActive && vatOutput) {
-        const netRevenue = subtotal != null ? subtotal : amount - (vatAmount || 0);
         // Cr Sales Revenue (Net Excl. VAT)
         await tx.insert(journalLines).values({
           id: randomUUID(),
           journalEntryId: entryId,
           accountId: salesRevenue.id,
           debit: null,
-          credit: String(netRevenue.toFixed(2)),
+          credit: (netRevenueCents / 100).toFixed(2),
           description: `Revenue recognised (excl. VAT) – ${description || 'Invoice issued'}`,
         });
 
@@ -524,7 +574,7 @@ export async function postInvoiceIssueJournalEntry(data: {
           journalEntryId: entryId,
           accountId: vatOutput.id,
           debit: null,
-          credit: String(vatAmount!.toFixed(2)),
+          credit: (vatCents / 100).toFixed(2),
           description: `VAT Output liability (15%) – ${description || 'Invoice issued'}`,
         });
       } else {
@@ -534,7 +584,7 @@ export async function postInvoiceIssueJournalEntry(data: {
           journalEntryId: entryId,
           accountId: salesRevenue.id,
           debit: null,
-          credit: String(amount.toFixed(2)),
+          credit: (totalCents / 100).toFixed(2),
           description: `Revenue recognised – ${description || 'Invoice issued'}`,
         });
       }
@@ -931,11 +981,12 @@ export async function postExpenseJournalEntry(data: {
     if (p.status !== 'open') return { error: `Accounting period ${period} is closed.` };
 
     const db = data.tx || getDb();
-    const expenseCode = findExpenseAccountCode(category);
-    const accountMap = await getAccountsByCode([BANK_ACCOUNT_CODE, expenseCode], db);
+    const [bankMap, { account: expenseAccount, resolvedCode: expenseCode }] = await Promise.all([
+      getAccountsByCode([BANK_ACCOUNT_CODE], db),
+      resolveExpenseChartAccount(category, db),
+    ]);
 
-    const bankAccount = accountMap.get(BANK_ACCOUNT_CODE);
-    const expenseAccount = accountMap.get(expenseCode);
+    const bankAccount = bankMap.get(BANK_ACCOUNT_CODE);
 
     if (!bankAccount || !expenseAccount) {
       return {
@@ -1005,9 +1056,10 @@ export async function postExpenseJournalEntry(data: {
  */
 export async function voidExpenseJournalEntries(
   expenseId: string,
+  tx?: any,
 ): Promise<{ error?: string; voidedCount?: number }> {
   try {
-    const db = getDb();
+    const db = tx || getDb();
 
     const entries = await db
       .select({ id: journalEntries.id, status: journalEntries.status })
@@ -1020,14 +1072,14 @@ export async function voidExpenseJournalEntries(
         ),
       );
 
-    const toVoid = entries.filter((e) => e.status !== 'void');
+    const toVoid = entries.filter((e: { id: string; status: string }) => e.status !== 'void');
 
     if (toVoid.length === 0) return { voidedCount: 0 };
 
     const now = new Date();
-    await db.transaction(async (tx) => {
+    const runVoid = async (runner: any) => {
       for (const entry of toVoid) {
-        await tx
+        await runner
           .update(journalEntries)
           .set({
             status: 'void',
@@ -1038,7 +1090,13 @@ export async function voidExpenseJournalEntries(
           })
           .where(eq(journalEntries.id, entry.id));
       }
-    });
+    };
+
+    if (tx) {
+      await runVoid(tx);
+    } else {
+      await db.transaction(runVoid);
+    }
 
     return { voidedCount: toVoid.length };
   } catch (err) {
@@ -1062,19 +1120,179 @@ export async function updateExpenseJournalEntry(data: {
   category: string;
   description?: string;
   divisionId: string;
+  tx?: any;
 }): Promise<{ error?: string }> {
-  await voidExpenseJournalEntries(data.expenseId);
+  const run = async (tx: any) => {
+    const voidRes = await voidExpenseJournalEntries(data.expenseId, tx);
+    if (voidRes.error) {
+      throw new Error(voidRes.error);
+    }
 
-  const result = await postExpenseJournalEntry({
-    expenseId: data.expenseId,
-    amount: data.newAmount,
-    date: data.date,
-    category: data.category,
-    description: data.description,
-    divisionId: data.divisionId,
-  });
+    const postRes = await postExpenseJournalEntry({
+      expenseId: data.expenseId,
+      amount: data.newAmount,
+      date: data.date,
+      category: data.category,
+      description: data.description,
+      divisionId: data.divisionId,
+      tx,
+    });
+    if (postRes.error) {
+      throw new Error(postRes.error);
+    }
+  };
 
-  return { error: result.error };
+  try {
+    if (data.tx) {
+      await run(data.tx);
+    } else {
+      await getDb().transaction(run);
+    }
+    return {};
+  } catch (err) {
+    console.error('Failed to update expense journal entry:', err);
+    return {
+      error: err instanceof Error ? err.message : 'Failed to update expense journal entry.',
+    };
+  }
+}
+
+// ── Catch-Up Posting for Historical Unposted Expenses ────────────────────────
+
+/**
+ * Posts balanced adjusting journal entries in the current open accounting period
+ * for any historical expenses that have no posted journal entry (e.g. expenses
+ * trapped in closed/locked prior periods).
+ *
+ * Each unposted expense receives a 1-to-1 linked JE (`sourceTable: 'expenses'`,
+ * `sourceId: exp.id`) inside a single atomic transaction so re-running is
+ * idempotent and `getUnpostedExpensesReconciliation()` drops to 0.
+ */
+export async function postUnpostedExpensesCatchUp(createdBy = 'system'): Promise<{
+  error?: string;
+  postedCount?: number;
+  totalAmount?: number;
+  period?: string;
+}> {
+  try {
+    const unposted = await getUnpostedExpensesReconciliation();
+    if (unposted.length === 0) {
+      return { postedCount: 0, totalAmount: 0 };
+    }
+
+    const openPeriod = await getCurrentOpenPeriod();
+    if (!openPeriod || openPeriod.status !== 'open') {
+      return {
+        error: 'No open accounting period found. Open a period before posting catch-up entries.',
+      };
+    }
+
+    const targetPeriod = openPeriod.period;
+    const catchUpDate = `${targetPeriod}-01`;
+    const db = getDb();
+
+    const bankMap = await getAccountsByCode([BANK_ACCOUNT_CODE], db);
+    const bankAccount = bankMap.get(BANK_ACCOUNT_CODE);
+    if (!bankAccount) {
+      return { error: `Required bank chart account (${BANK_ACCOUNT_CODE}) not found.` };
+    }
+
+    let postedCount = 0;
+    let totalAmount = 0;
+    const now = new Date();
+
+    await db.transaction(async (tx) => {
+      // Re-verify period status inside the transaction to prevent race with period close/lock
+      const txPeriod = await ensureOpenPeriod(targetPeriod, tx);
+      if (txPeriod.status !== 'open') {
+        throw new Error(`Accounting period ${targetPeriod} is ${txPeriod.status}.`);
+      }
+
+      for (const exp of unposted) {
+        if (!Number.isFinite(exp.amount) || exp.amount <= 0) continue;
+
+        // Re-check inside tx to guarantee idempotency against concurrent catch-up clicks
+        const existingPosted = await tx
+          .select({ id: journalEntries.id })
+          .from(journalEntries)
+          .where(
+            and(
+              eq(journalEntries.sourceTable, 'expenses'),
+              eq(journalEntries.sourceId, exp.id),
+              eq(journalEntries.status, 'posted'),
+            ),
+          )
+          .limit(1);
+        if (existingPosted.length > 0) continue;
+
+        const { account: expenseAccount, resolvedCode } = await resolveExpenseChartAccount(
+          exp.category,
+          tx,
+        );
+        if (!expenseAccount) {
+          throw new Error(
+            `Required chart account (${resolvedCode}) not found for category "${exp.category}".`,
+          );
+        }
+
+        const entryId = randomUUID();
+        const entryNumber = await getNextJournalEntryNumber(tx, catchUpDate);
+        const amountStr = exp.amount.toFixed(2);
+        const baseDesc = exp.description?.trim() || exp.category;
+        const desc = `[Catch-Up from ${exp.date}] ${baseDesc}`;
+
+        await tx.insert(journalEntries).values({
+          id: entryId,
+          entryNumber,
+          entryDate: catchUpDate,
+          period: targetPeriod,
+          divisionId: exp.divisionId,
+          description: desc,
+          status: 'posted',
+          sourceModule: 'expense',
+          sourceTable: 'expenses',
+          sourceId: exp.id,
+          sourceDocumentNumber: entryNumber,
+          postedAt: now,
+          postedBy: createdBy,
+          createdBy,
+        });
+
+        await tx.insert(journalLines).values([
+          {
+            id: randomUUID(),
+            journalEntryId: entryId,
+            accountId: expenseAccount.id,
+            debit: amountStr,
+            credit: null,
+            description: desc,
+          },
+          {
+            id: randomUUID(),
+            journalEntryId: entryId,
+            accountId: bankAccount.id,
+            debit: null,
+            credit: amountStr,
+            description: desc,
+          },
+        ]);
+
+        postedCount += 1;
+        totalAmount += exp.amount;
+      }
+    });
+
+    return {
+      postedCount,
+      totalAmount: Math.round(totalAmount * 100) / 100,
+      period: targetPeriod,
+    };
+  } catch (err) {
+    console.error('Failed to post unposted expenses catch-up:', err);
+    return {
+      error: `Catch-up posting failed: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
 }
 
 // ── Void Write-Off Journal Entries ──────────────────────────────────────────
@@ -1158,6 +1376,7 @@ export async function postAssetPurchaseJournalEntry(data: {
   cost: number;
   date: string;
   divisionId?: string;
+  bankAccountCode?: BankAccountCode;
 }): Promise<{ error?: string; entryId?: string; accountCode?: string }> {
   try {
     const { assetId, name, cost, date } = data;
@@ -1195,13 +1414,14 @@ export async function postAssetPurchaseJournalEntry(data: {
       ])
       .onConflictDoNothing({ target: chartAccounts.code });
 
-    const accountMap = await getAccountsByCode([BANK_ACCOUNT_CODE, debitCode], db);
-    const bankAccount = accountMap.get(BANK_ACCOUNT_CODE);
+    const creditBankCode = data.bankAccountCode ?? BANK_ACCOUNT_CODE;
+    const accountMap = await getAccountsByCode([creditBankCode, debitCode], db);
+    const bankAccount = accountMap.get(creditBankCode);
     const debitAccount = accountMap.get(debitCode);
 
     if (!bankAccount || !debitAccount) {
       return {
-        error: `Required chart accounts not found (${BANK_ACCOUNT_CODE}, ${debitCode}).`,
+        error: `Required chart accounts not found (${creditBankCode}, ${debitCode}).`,
       };
     }
 
@@ -1347,7 +1567,7 @@ async function postSimpleTwoLineJournal(data: {
         divisionId: resolvedDivisionId,
         description: data.description,
         status: 'posted',
-        sourceModule: data.expenseMirror ? 'expenses' : data.sourceModule,
+        sourceModule: data.expenseMirror ? 'expense' : data.sourceModule,
         sourceTable: expenseId ? 'expenses' : null,
         sourceId: expenseId ?? null,
         sourceDocumentNumber: entryNumber,

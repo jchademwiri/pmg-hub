@@ -24,7 +24,7 @@ const BRAND_META: Record<
 > = {
   tes: {
     companyName: 'Tender Edge Solutions',
-    websiteUrl: 'https://www.tenderedgesolutions.co.za',
+    websiteUrl: 'https://tenderedgesolutions.co.za',
     primaryColor: '#c9a227',
     fromEnv: 'TES_FROM_EMAIL',
     adminEnv: 'TES_ADMIN_EMAIL',
@@ -68,7 +68,8 @@ export function resolveBrandEmailConfig(
   }
 
   const expectedDomain = DOMAINS[brand];
-  const fromDomain = rawFrom.split('@')[1]?.toLowerCase();
+  const emailAddr = rawFrom.match(/<([^>]+)>/)?.[1] ?? rawFrom;
+  const fromDomain = emailAddr.split('@')[1]?.trim().toLowerCase();
   if (fromDomain && !fromDomain.endsWith(expectedDomain)) {
     console.warn(
       `[emails] "${brand}" from address "${from}" does not match verified domain "${expectedDomain}".`,

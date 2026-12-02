@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import * as schema from './schema/index';
 import { getEnv } from './env';
 
-let _db: ReturnType<typeof drizzle> | null = null;
+let _db: ReturnType<typeof drizzle<typeof schema>> | null = null;
 
 /**
  * Returns the shared Drizzle ORM database instance.
@@ -28,13 +28,17 @@ export function getDb() {
       idleTimeoutMillis: isServerless ? 3_000 : 30_000,
       connectionTimeoutMillis: 10_000,
     });
+    // Prevent unhandled 'error' events on idle WebSocket clients from crashing the Node process
+    pool.on('error', (err: unknown) => {
+      console.error('[db pool] Unexpected idle client error:', err);
+    });
     _db = drizzle({ client: pool, schema });
   }
   return _db;
 }
 
 /** @deprecated use getDb() instead */
-export const db = new Proxy({} as ReturnType<typeof drizzle>, {
+export const db = new Proxy({} as ReturnType<typeof drizzle<typeof schema>>, {
   get(_target, prop) {
     return (getDb() as any)[prop];
   },

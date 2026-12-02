@@ -7,20 +7,21 @@ import { cn } from '@/lib/utils';
 interface WaterfallChartProps {
   revenue: number;
   expenses: number;
-  pmgShare: number;
+  pmgShare?: number;
   profitPool: number;
 }
 
-export function WaterfallChart({ revenue, expenses, pmgShare, profitPool }: WaterfallChartProps) {
-  // Define steps
-  // 1. Gross Cash Receipts (+)
-  // 2. Operating Expenses (-)
-  // 3. PMG Share (25% of Profit) (-)
-  // 4. Net Retained Pool (=)
-  const retainedPool = profitPool - pmgShare;
+export function WaterfallChart({
+  revenue,
+  expenses,
+  pmgShare = 0,
+  profitPool,
+}: WaterfallChartProps) {
+  // PMG Share (25%) is deprecated — retainedPool equals profitPool
+  const retainedPool = profitPool;
   const steps = [
     {
-      label: 'Gross Cash Receipts',
+      label: 'Accrual Revenue',
       value: revenue,
       type: 'start' as const,
       color: 'fill-emerald-500 dark:fill-emerald-400',
@@ -33,15 +34,19 @@ export function WaterfallChart({ revenue, expenses, pmgShare, profitPool }: Wate
       color: 'fill-amber-500 dark:fill-amber-400',
       textClass: 'text-amber-500 dark:text-amber-400',
     },
+    ...(pmgShare > 0
+      ? [
+          {
+            label: 'PMG Share (Historical)',
+            value: -pmgShare,
+            type: 'decrease' as const,
+            color: 'fill-blue-500 dark:fill-blue-400',
+            textClass: 'text-blue-500 dark:text-blue-400',
+          },
+        ]
+      : []),
     {
-      label: 'PMG Share (25%)',
-      value: -pmgShare,
-      type: 'decrease' as const,
-      color: 'fill-blue-500 dark:fill-blue-400',
-      textClass: 'text-blue-500 dark:text-blue-400',
-    },
-    {
-      label: retainedPool >= 0 ? 'Net Retained Pool' : 'Net Deficit Pool',
+      label: retainedPool >= 0 ? 'Net Profit (Accrual)' : 'Net Deficit',
       value: retainedPool,
       type: 'total' as const,
       color:
@@ -56,7 +61,7 @@ export function WaterfallChart({ revenue, expenses, pmgShare, profitPool }: Wate
   ];
 
   // Find max value for scaling
-  const maxVal = Math.max(revenue, Math.abs(retainedPool), expenses + pmgShare);
+  const maxVal = Math.max(revenue, Math.abs(retainedPool), expenses, 1);
   const chartHeight = 220;
   const chartWidth = 500;
   const paddingY = 30;
@@ -119,11 +124,10 @@ export function WaterfallChart({ revenue, expenses, pmgShare, profitPool }: Wate
     <Card className="rounded-xl border border-border bg-gradient-to-tr from-card to-card/75 backdrop-blur-md shadow-none hover:shadow-md hover:shadow-primary/5 transition-all duration-300">
       <CardHeader className="pb-3">
         <CardTitle className="text-sm font-semibold flex items-center gap-2">
-          <span>Waterfall Ledger — Cash Flow Analysis</span>
+          <span>Waterfall Ledger — Accrual Profit Analysis</span>
         </CardTitle>
         <CardDescription>
-          Deconstruction of Gross Cash Receipts showing PMG Share contribution, operating cost
-          reductions, and net pool yield.
+          Deconstruction of Accrual Revenue showing operating cost reductions and net profit yield.
         </CardDescription>
       </CardHeader>
       <CardContent className="pt-2">

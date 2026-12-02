@@ -1,0 +1,31 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Header from '../components/Header.astro';
+import Footer from '../components/Footer.astro';
+---
+
+<Layout
+  title="Something Went Wrong | Playhouse Media Group"
+  description="An unexpected error occurred on our server."
+  robots="noindex, nofollow"
+>
+  <div class="min-h-screen flex flex-col bg-[#0d1b2a] text-[#f4f4f2]">
+    <Header />
+    <main class="flex-1 flex items-center justify-center px-4 pt-24 pb-16">
+      <div class="max-w-md text-center">
+        <p class="text-orange-400 text-xs font-bold uppercase tracking-widest mb-2">500 Error</p>
+        <h1 class="text-4xl font-extrabold tracking-tight mb-4">Something Went Wrong</h1>
+        <p class="text-slate-300 text-sm mb-8">
+          We encountered an unexpected server error. Please refresh or return to the home page.
+        </p>
+        <a
+          href="/"
+          class="inline-flex items-center rounded-lg bg-orange-500 hover:bg-orange-600 text-white px-6 py-3 text-sm font-semibold transition-colors"
+        >
+          Back to Home
+        </a>
+      </div>
+    </main>
+    <Footer />
+  </div>
+</Layout>

@@ -4,6 +4,10 @@
   "private": true,
   "main": "./src/document-helpers.ts",
   "types": "./src/document-helpers.ts",
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "vitest run"
+  },
   "exports": {
     ".": {
       "types": "./src/document-helpers.ts",
@@ -12,10 +16,20 @@
     "./bot-protection": {
       "types": "./src/bot-protection.ts",
       "default": "./src/bot-protection.ts"
+    },
+    "./public-documents": {
+      "types": "./src/public-documents.ts",
+      "default": "./src/public-documents.ts"
+    },
+    "./sanitize-html": {
+      "types": "./src/sanitize-html.ts",
+      "default": "./src/sanitize-html.ts"
     }
   },
   "devDependencies": {
     "@pmg/typescript-config": "workspace:*",
-    "typescript": "^5.4.0"
+    "@types/node": "^22.15.3",
+    "typescript": "catalog:",
+    "vitest": "^5.1.2"
   }
 }

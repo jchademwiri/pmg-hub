@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
 import { Toaster } from 'sonner';
+import { resolvePortalBrandByHost } from '@/lib/brand';
 
 const geistSans = Geist({
   variable: '--font-geist-sans',
@@ -13,13 +15,17 @@ const geistMono = Geist_Mono({
   subsets: ['latin'],
 });
 
-export const metadata: Metadata = {
-  title: {
-    default: 'PMG Client Portal',
-    template: '%s | PMG Client Portal',
-  },
-  description: 'Playhouse Media Group Client Billing & Self-Service Portal',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const h = await headers();
+  const brand = resolvePortalBrandByHost(h.get('x-forwarded-host') || h.get('host'));
+  return {
+    title: {
+      default: brand.portalTitle,
+      template: `%s | ${brand.portalTitle}`,
+    },
+    description: brand.portalDescription,
+  };
+}
 
 export default function RootLayout({
   children,

@@ -95,8 +95,9 @@ export function Sparkline({
 
 export type ReportKpiData = {
   revenue: number;
+  cashCollected?: number;
   expenses: number;
-  pmgShare: number;
+  pmgShare?: number;
   profitPool: number;
   monthlyRevenue: number[];
   monthlyExpenses: number[];
@@ -105,21 +106,21 @@ export type ReportKpiData = {
 
 export function ReportKpiStrip({ data }: { data: ReportKpiData }) {
   const profitMargin = data.revenue > 0 ? (data.profitPool / data.revenue) * 100 : 0;
+  const cashCollected = data.cashCollected ?? 0;
+  const collectionRate = data.revenue > 0 ? Math.min(100, (cashCollected / data.revenue) * 100) : 0;
 
-  const rate = data.pmgShareRate ?? 0.25;
   const monthlyProfit = data.monthlyRevenue.map((r, i) => r - (data.monthlyExpenses[i] || 0));
-  const monthlyPmg = monthlyProfit.map((p) => Math.max(0, p) * rate);
 
   const cards = [
     {
-      label: 'Total Cash Receipts',
+      label: 'Total Revenue (Accrual)',
       value: data.revenue,
       textColor: 'text-emerald-600 dark:text-emerald-400',
       sparklineData: data.monthlyRevenue,
       sparklineColor: 'text-emerald-500',
     },
     {
-      label: 'Total Expenses',
+      label: 'Operating Expenses',
       value: data.expenses,
       invertDelta: true,
       textColor: 'text-amber-600 dark:text-amber-400',
@@ -127,14 +128,14 @@ export function ReportKpiStrip({ data }: { data: ReportKpiData }) {
       sparklineColor: 'text-amber-500',
     },
     {
-      label: `PMG Share (${Math.round(rate * 100)}%)`,
-      value: data.pmgShare,
+      label: `Cash Collected · ${collectionRate.toFixed(0)}%`,
+      value: cashCollected,
       textColor: 'text-blue-600 dark:text-blue-400',
-      sparklineData: monthlyPmg,
+      sparklineData: [],
       sparklineColor: 'text-blue-500',
     },
     {
-      label: `Total Profit · ${profitMargin.toFixed(0)}% margin`,
+      label: `Net Profit · ${profitMargin.toFixed(0)}% margin`,
       value: data.profitPool,
       highlight: data.profitPool < 0 ? 'danger' : 'success',
       textColor:

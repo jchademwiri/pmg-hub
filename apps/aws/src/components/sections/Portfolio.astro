@@ -1,12 +1,11 @@
 ---
+import { Image } from "astro:assets";
 import { projects } from "@/data/projects";
 ---
 
 <section id="portfolio" class="bg-background relative py-24">
   <div class="container mx-auto px-4">
-    <div
-      class="mb-16 flex flex-col items-end justify-between gap-4 md:flex-row"
-    >
+    <div class="mb-16 flex flex-col items-end justify-between gap-4 md:flex-row">
       <div class="max-w-2xl">
         <h2 class="mb-4 text-3xl font-bold md:text-4xl">
           Featured <span class="text-primary">Work</span>
@@ -33,48 +32,45 @@ import { projects } from "@/data/projects";
               stroke-linecap="round"
               stroke-linejoin="round"
               stroke-width="2"
-              d="M17 8l4 4m0 0l-4 4m4-4H3"></path>
+              d="M17 8l4 4m0 0l-4 4m4-4H3"
+            ></path>
           </svg>
         </a>
       </div>
     </div>
 
     <div class="grid grid-cols-1 gap-8 md:grid-cols-2 lg:grid-cols-3">
-      {
-        projects.map((project) => (
-          <a
-            href={project.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="group bg-muted/30 border-border/50 hover:border-primary/50 relative block overflow-hidden rounded-2xl border transition-all duration-300 hover:shadow-lg"
-          >
-            {/* Image Placeholder */}
-            <div
-              class={`h-56 w-full ${project.image} relative overflow-hidden`}
-            >
-              <img
-                src={project.bgImage}
-                alt={project.title}
-                width="800"
-                height="600"
-                class="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-              />
-            </div>
+      {projects.map((project) => (
+        <a
+          href={project.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="group bg-muted/30 border-border/50 hover:border-primary/50 relative block overflow-hidden rounded-2xl border transition-all duration-300 hover:shadow-lg"
+        >
+          {/* Image Placeholder */}
+          <div class={`h-56 w-full ${project.image} relative overflow-hidden`}>
+            <Image
+              src={project.bgImage}
+              alt={project.title}
+              width={800}
+              height={600}
+              class="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+            />
+          </div>
 
-            <div class="border-border/50 relative z-10 mx-4 -mt-12 rounded-xl border bg-blue-950/80 p-8 shadow-2xl backdrop-blur-xl transition-transform duration-300 group-hover:translate-y-[-10px]">
-              <div class="mb-2 line-clamp-2 min-h-[2rem] text-xs leading-4 font-bold tracking-wider text-blue-400 uppercase">
-                {project.category}
-              </div>
-              <h3 class="mb-2 line-clamp-2 min-h-[3rem] text-xl leading-6 font-bold text-white">
-                {project.title}
-              </h3>
-              <p class="line-clamp-3 min-h-[3.75rem] text-sm leading-5 text-blue-100/80">
-                {project.description}
-              </p>
+          <div class="border-border/50 relative z-10 mx-4 -mt-12 rounded-xl border bg-blue-950/80 p-8 shadow-2xl backdrop-blur-xl transition-transform duration-300 group-hover:translate-y-[-10px]">
+            <div class="mb-2 line-clamp-2 min-h-[2rem] text-xs leading-4 font-bold tracking-wider text-blue-400 uppercase">
+              {project.category}
             </div>
-          </a>
-        ))
-      }
+            <h3 class="mb-2 line-clamp-2 min-h-[3rem] text-xl leading-6 font-bold text-white">
+              {project.title}
+            </h3>
+            <p class="line-clamp-3 min-h-[3.75rem] text-sm leading-5 text-blue-100/80">
+              {project.description}
+            </p>
+          </div>
+        </a>
+      ))}
     </div>
   </div>
 </section>

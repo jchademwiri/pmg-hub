@@ -1,18 +1,17 @@
 'use client';
 
 import * as React from 'react';
-import { Pencil, Trash2, X, Check, Lock, Paperclip } from 'lucide-react';
+import { Pencil, Trash2, Lock, Paperclip } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ExpenseRow } from '@pmg/db';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog';
 import {
   Table,
   TableBody,
@@ -24,9 +23,7 @@ import {
 import { formatZAR, fmtDate, formatDivisionAbbr, stripExpenseDescription } from '@/lib/format';
 import { confirm } from '@/components/ui/confirm-dialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { SearchableClientSelect } from '@/components/billing/searchable-client-select';
-
-const today = new Date().toISOString().split('T')[0]!;
+import { ExpenseAddForm } from '@/components/expenses/expense-add-form';
 
 interface ExpenseTableProps {
   entries: ExpenseRow[];
@@ -41,61 +38,19 @@ interface ExpenseTableProps {
 
 function ExpenseTableRow({
   entry,
-  divisions,
-  categories,
-  clients,
+  onEdit,
   deleteAction,
-  updateAction,
   closedPeriods,
   minDate,
 }: {
   entry: ExpenseRow;
-  divisions: { id: string; name: string }[];
-  categories: string[];
-  clients: { id: string; name: string }[];
+  onEdit: (entry: ExpenseRow) => void;
   deleteAction: (id: string) => Promise<{ error?: string }>;
-  updateAction: (id: string, formData: FormData) => Promise<{ error?: string }>;
   closedPeriods?: string[];
   minDate?: string;
 }) {
   const period = entry.date.slice(0, 7);
   const isLocked = closedPeriods?.includes(period) || (minDate ? entry.date < minDate : false);
-  const [mode, setMode] = React.useState<'display' | 'edit'>('display');
-  const [editDate, setEditDate] = React.useState(entry.date);
-  const [editDivisionId, setEditDivisionId] = React.useState(entry.divisionId);
-  const [editClientId, setEditClientId] = React.useState(entry.clientId ?? '');
-  const [editCategory, setEditCategory] = React.useState(entry.category);
-  const [editDesc, setEditDesc] = React.useState(entry.description ?? '');
-  const [editAmount, setEditAmount] = React.useState(entry.amount);
-  const [error, setError] = React.useState<string | null>(null);
-  const [isSaving, startSaveTransition] = React.useTransition();
-
-  function startEdit() {
-    setEditDate(entry.date);
-    setEditDivisionId(entry.divisionId);
-    setEditClientId(entry.clientId ?? '');
-    setEditCategory(entry.category);
-    setEditDesc(entry.description ?? '');
-    setEditAmount(entry.amount);
-    setError(null);
-    setMode('edit');
-  }
-
-  function handleSave() {
-    setError(null);
-    startSaveTransition(async () => {
-      const fd = new FormData();
-      fd.set('date', editDate);
-      fd.set('divisionId', editDivisionId);
-      if (editClientId) fd.set('clientId', editClientId);
-      fd.set('category', editCategory);
-      fd.set('description', editDesc);
-      fd.set('amount', editAmount);
-      const result = await updateAction(entry.id, fd);
-      if (result.error) setError(result.error);
-      else setMode('display');
-    });
-  }
 
   async function handleDeleteClick() {
     const confirmed = await confirm({
@@ -107,116 +62,6 @@ function ExpenseTableRow({
     if (!confirmed) return;
     const result = await deleteAction(entry.id);
     if (result.error) toast.error(result.error);
-  }
-
-  if (mode === 'edit') {
-    return (
-      <>
-        <TableRow className="bg-muted/30">
-          <TableCell className="px-1.5 py-2">
-            <Input
-              type="date"
-              value={editDate}
-              max={today}
-              min={isLocked ? entry.date : undefined}
-              onChange={(e) => setEditDate(e.target.value)}
-              className="w-full h-8 px-2 text-xs"
-              disabled={isSaving}
-            />
-          </TableCell>
-          <TableCell className="px-1.5 py-2">
-            <Select value={editDivisionId} onValueChange={setEditDivisionId} disabled={isSaving}>
-              <SelectTrigger className="w-full h-8 px-2 text-xs truncate" title="Select division">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {divisions.map((d) => (
-                  <SelectItem key={d.id} value={d.id}>
-                    {formatDivisionAbbr(d.name)} — {d.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </TableCell>
-          <TableCell className="px-1.5 py-2">
-            <SearchableClientSelect
-              clients={clients}
-              value={editClientId || 'none'}
-              onValueChange={(val) => setEditClientId(val === 'none' ? '' : val)}
-              emptyOption={{ value: 'none', label: 'No client' }}
-              placeholder="No client"
-              disabled={isSaving}
-              className="w-full h-8 px-2 text-xs"
-            />
-          </TableCell>
-          <TableCell className="px-1.5 py-2">
-            <Select value={editCategory} onValueChange={setEditCategory} disabled={isSaving}>
-              <SelectTrigger className="w-full h-8 px-2 text-xs truncate">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {categories.map((c) => (
-                  <SelectItem key={c} value={c}>
-                    {c}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </TableCell>
-          <TableCell className="px-1.5 py-2">
-            <Input
-              type="text"
-              value={editDesc}
-              onChange={(e) => setEditDesc(e.target.value)}
-              placeholder="Optional"
-              className="w-full h-8 px-2 text-xs"
-              disabled={isSaving}
-            />
-          </TableCell>
-          <TableCell className="px-1.5 py-2">
-            <Input
-              type="number"
-              min="0.01"
-              step="0.01"
-              value={editAmount}
-              onChange={(e) => setEditAmount(e.target.value)}
-              className="w-full h-8 px-2 text-xs text-right"
-              disabled={isSaving}
-            />
-          </TableCell>
-          <TableCell className="px-1.5 py-2" />
-          <TableCell className="px-1.5 py-2">
-            <div className="flex items-center justify-end gap-1">
-              <Button
-                size="sm"
-                className="h-8 px-2 text-xs"
-                onClick={handleSave}
-                disabled={isSaving}
-              >
-                <Check className="size-3.5 mr-1" />
-                {isSaving ? '…' : 'Save'}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8 px-2 text-xs"
-                onClick={() => setMode('display')}
-                disabled={isSaving}
-              >
-                <X className="size-3.5" />
-              </Button>
-            </div>
-          </TableCell>
-        </TableRow>
-        {error && (
-          <TableRow>
-            <TableCell colSpan={8} className="py-1">
-              <p className="text-sm text-destructive">{error}</p>
-            </TableCell>
-          </TableRow>
-        )}
-      </>
-    );
   }
 
   return (
@@ -273,7 +118,7 @@ function ExpenseTableRow({
               <TooltipContent>Period is closed</TooltipContent>
             </Tooltip>
           ) : (
-            <Button variant="ghost" size="icon" className="size-7" onClick={startEdit}>
+            <Button variant="ghost" size="icon" className="size-7" onClick={() => onEdit(entry)}>
               <Pencil data-icon className="size-3.5" />
               <span className="sr-only">Edit</span>
             </Button>
@@ -300,35 +145,66 @@ export function ExpenseTable({
   closedPeriods,
   minDate,
 }: ExpenseTableProps) {
+  const [editingEntry, setEditingEntry] = React.useState<ExpenseRow | null>(null);
+
   return (
-    <Table className="w-full table-fixed" containerClassName="overflow-x-hidden">
-      <TableHeader>
-        <TableRow>
-          <TableHead className="w-[100px] text-xs px-2.5">Date</TableHead>
-          <TableHead className="w-[70px] text-xs px-2.5">Division</TableHead>
-          <TableHead className="w-[120px] text-xs px-2.5">Client</TableHead>
-          <TableHead className="w-[120px] text-xs px-2.5">Category</TableHead>
-          <TableHead className="text-xs px-2.5">Description</TableHead>
-          <TableHead className="w-[105px] text-right text-xs px-2.5">Amount</TableHead>
-          <TableHead className="w-[85px] text-center text-xs px-2.5">Receipt</TableHead>
-          <TableHead className="w-[75px] text-right text-xs px-2.5">Actions</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {entries.map((entry) => (
-          <ExpenseTableRow
-            key={entry.id}
-            entry={entry}
-            divisions={divisions}
-            categories={categories}
-            clients={clients}
-            deleteAction={deleteAction}
-            updateAction={updateAction}
-            closedPeriods={closedPeriods}
-            minDate={minDate}
-          />
-        ))}
-      </TableBody>
-    </Table>
+    <>
+      <Table className="w-full table-fixed" containerClassName="overflow-x-hidden">
+        <TableHeader>
+          <TableRow>
+            <TableHead className="w-[100px] text-xs px-2.5">Date</TableHead>
+            <TableHead className="w-[70px] text-xs px-2.5">Division</TableHead>
+            <TableHead className="w-[120px] text-xs px-2.5">Client</TableHead>
+            <TableHead className="w-[120px] text-xs px-2.5">Category</TableHead>
+            <TableHead className="text-xs px-2.5">Description</TableHead>
+            <TableHead className="w-[105px] text-right text-xs px-2.5">Amount</TableHead>
+            <TableHead className="w-[85px] text-center text-xs px-2.5">Receipt</TableHead>
+            <TableHead className="w-[75px] text-right text-xs px-2.5">Actions</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {entries.map((entry) => (
+            <ExpenseTableRow
+              key={entry.id}
+              entry={entry}
+              onEdit={setEditingEntry}
+              deleteAction={deleteAction}
+              closedPeriods={closedPeriods}
+              minDate={minDate}
+            />
+          ))}
+        </TableBody>
+      </Table>
+
+      <Dialog open={!!editingEntry} onOpenChange={(open) => !open && setEditingEntry(null)}>
+        <DialogContent className="sm:max-w-2xl" onPointerDownOutside={(e) => e.preventDefault()}>
+          <DialogHeader>
+            <DialogTitle>Edit Expense</DialogTitle>
+            <DialogDescription>
+              Update expense details, reassign division or category, and preview or replace the
+              attached receipt.
+            </DialogDescription>
+          </DialogHeader>
+
+          {editingEntry && (
+            <ExpenseAddForm
+              key={editingEntry.id}
+              mode="edit"
+              initialData={editingEntry}
+              divisions={divisions}
+              categories={categories}
+              clients={clients}
+              minDate={minDate}
+              createAction={async (fd) => {
+                const result = await updateAction(editingEntry.id, fd);
+                if (!result.error) setEditingEntry(null);
+                return result;
+              }}
+              onCancel={() => setEditingEntry(null)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

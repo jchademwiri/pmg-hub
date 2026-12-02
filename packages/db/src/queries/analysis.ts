@@ -1,6 +1,54 @@
-import { sql, eq, and, gte, lt, lte, desc, inArray } from 'drizzle-orm';
+import { sql, eq, and, gte, lt, desc, inArray } from 'drizzle-orm';
 import { db } from '../client';
 import { invoices, income, quotations, divisions, clients, expenses } from '../schema';
+import { GL_CUTOVER_DATE } from './accounting';
+
+function analysisAccrualRevenueSubquery() {
+  return sql`
+    SELECT
+      je.entry_date::date AS dt,
+      je.division_id AS division_id,
+      (COALESCE(jl.credit::numeric, 0) - COALESCE(jl.debit::numeric, 0)) AS amount
+    FROM journal_lines jl
+    INNER JOIN journal_entries je ON je.id = jl.journal_entry_id
+    INNER JOIN chart_accounts ca ON ca.id = jl.account_id
+    WHERE je.status = 'posted'
+      AND ca.type = 'revenue'
+      AND je.entry_date::date >= ${GL_CUTOVER_DATE}::date
+    UNION ALL
+    SELECT
+      inv.invoice_date::date AS dt,
+      inv.division_id AS division_id,
+      (inv.subtotal::numeric - COALESCE(inv.discount_amount::numeric, 0)) AS amount
+    FROM invoices inv
+    WHERE inv.status IN ('issued', 'partially_paid', 'paid', 'overdue', 'written_off')
+      AND inv.invoice_date::date < ${GL_CUTOVER_DATE}::date
+  `;
+}
+
+function analysisOperatingExpensesSubquery() {
+  return sql`
+    SELECT
+      je.entry_date::date AS dt,
+      je.division_id AS division_id,
+      (COALESCE(jl.debit::numeric, 0) - COALESCE(jl.credit::numeric, 0)) AS amount
+    FROM journal_lines jl
+    INNER JOIN journal_entries je ON je.id = jl.journal_entry_id
+    INNER JOIN chart_accounts ca ON ca.id = jl.account_id
+    WHERE je.status = 'posted'
+      AND ca.type = 'expense'
+      AND ca.code NOT IN ('5120', '5160')
+      AND je.entry_date::date >= ${GL_CUTOVER_DATE}::date
+    UNION ALL
+    SELECT
+      e.date::date AS dt,
+      e.division_id AS division_id,
+      e.amount::numeric AS amount
+    FROM expenses e
+    WHERE LOWER(COALESCE(e.category, '')) <> 'director salary'
+      AND e.date::date < ${GL_CUTOVER_DATE}::date
+  `;
+}
 
 function getFinancialYearRange(year: number) {
   return {
@@ -42,25 +90,63 @@ function getYTDRange(year: number, currentDateStr: string) {
 
 export async function getAnalysisOverview(year: number, currentDateStr: string) {
   const currentFY = getFinancialYearRange(year);
-  const priorFY = getFinancialYearRange(year - 1);
 
   const currentYTD = getYTDRange(year, currentDateStr);
   const priorYTD = getYTDRange(year - 1, currentDateStr);
 
-  // 1. Current YTD Revenue
-  const [currentYtdRev] = await db
-    .select({ total: sql<number>`coalesce(sum(${income.amount}), 0)` })
-    .from(income)
-    .where(and(gte(income.date, currentYTD.start), lte(income.date, currentYTD.end)));
+  // 1. Current & Prior YTD Accrual Revenue, Cash Collected, and Operating Expenses
+  const [currentYtdRevRes, priorYtdRevRes, currentYtdCashRes, priorYtdCashRes, currentYtdExpRes] =
+    await Promise.all([
+      db.execute(sql`
+      WITH accrual_rev AS (${analysisAccrualRevenueSubquery()})
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM accrual_rev
+      WHERE dt >= ${currentYTD.start}::date AND dt <= ${currentYTD.end}::date
+    `),
+      db.execute(sql`
+      WITH accrual_rev AS (${analysisAccrualRevenueSubquery()})
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM accrual_rev
+      WHERE dt >= ${priorYTD.start}::date AND dt <= ${priorYTD.end}::date
+    `),
+      db.execute(sql`
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM income
+      WHERE date::date >= ${currentYTD.start}::date AND date::date <= ${currentYTD.end}::date
+    `),
+      db.execute(sql`
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM income
+      WHERE date::date >= ${priorYTD.start}::date AND date::date <= ${priorYTD.end}::date
+    `),
+      db.execute(sql`
+      WITH opex AS (${analysisOperatingExpensesSubquery()})
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM opex
+      WHERE dt >= ${currentYTD.start}::date AND dt <= ${currentYTD.end}::date
+    `),
+    ]);
 
-  // 2. Prior YTD Revenue
-  const [priorYtdRev] = await db
-    .select({ total: sql<number>`coalesce(sum(${income.amount}), 0)` })
-    .from(income)
-    .where(and(gte(income.date, priorYTD.start), lte(income.date, priorYTD.end)));
-
-  const currentYtdAmount = Number(currentYtdRev?.total || 0);
-  const priorYtdAmount = Number(priorYtdRev?.total || 0);
+  const currentYtdAmount = Number(
+    (currentYtdRevRes.rows[0] as { total?: string } | undefined)?.total ?? 0,
+  );
+  const priorYtdAmount = Number(
+    (priorYtdRevRes.rows[0] as { total?: string } | undefined)?.total ?? 0,
+  );
+  const currentYtdCash = Number(
+    (currentYtdCashRes.rows[0] as { total?: string } | undefined)?.total ?? 0,
+  );
+  const priorYtdCash = Number(
+    (priorYtdCashRes.rows[0] as { total?: string } | undefined)?.total ?? 0,
+  );
+  const currentYtdExpenses = Number(
+    (currentYtdExpRes.rows[0] as { total?: string } | undefined)?.total ?? 0,
+  );
+  const currentYtdOperatingProfit = currentYtdAmount - currentYtdExpenses;
+  const currentYtdCollectionRate =
+    currentYtdAmount > 0 ? Math.min(100, (currentYtdCash / currentYtdAmount) * 100) : 0;
+  const currentYtdOperatingMargin =
+    currentYtdAmount > 0 ? (currentYtdOperatingProfit / currentYtdAmount) * 100 : 0;
 
   let yoyGrowth = 0;
   if (priorYtdAmount > 0) {
@@ -171,7 +257,7 @@ export async function getAnalysisOverview(year: number, currentDateStr: string) 
     invoiceMomGrowth = 100;
   }
 
-  // Full FY Income
+  // Full FY Cash Receipts (Average Transaction Size)
   const [currentIncome] = await db
     .select({
       sum: sql<number>`coalesce(sum(${income.amount}), 0)`,
@@ -180,7 +266,7 @@ export async function getAnalysisOverview(year: number, currentDateStr: string) 
     .from(income)
     .where(and(gte(income.date, currentFY.start), lt(income.date, currentFY.end)));
 
-  // Current Month Income
+  // Current Month Cash Receipts
   const [curMonthIncome] = await db
     .select({
       sum: sql<number>`coalesce(sum(${income.amount}), 0)`,
@@ -189,7 +275,7 @@ export async function getAnalysisOverview(year: number, currentDateStr: string) 
     .from(income)
     .where(and(gte(income.date, curMonthStart), lt(income.date, curMonthEnd)));
 
-  // Prior Month Income
+  // Prior Month Cash Receipts
   const [prevMonthIncome] = await db
     .select({
       sum: sql<number>`coalesce(sum(${income.amount}), 0)`,
@@ -262,6 +348,12 @@ export async function getAnalysisOverview(year: number, currentDateStr: string) 
       currentRevenue: currentYtdAmount,
       priorRevenue: priorYtdAmount,
       growthRatePercent: yoyGrowth,
+      currentCashCollected: currentYtdCash,
+      priorCashCollected: priorYtdCash,
+      collectionRate: currentYtdCollectionRate,
+      currentExpenses: currentYtdExpenses,
+      operatingProfit: currentYtdOperatingProfit,
+      operatingMarginPercent: currentYtdOperatingMargin,
     },
     averages: {
       currentAvgInvoice: curAvgInvoice,
@@ -283,11 +375,21 @@ export async function getAnalysisOverview(year: number, currentDateStr: string) 
 export async function getDivisionQuotesMetrics(year: number) {
   const currentFY = getFinancialYearRange(year);
 
-  // Aggregate Income by division
-  const incomeByDiv = await db
+  // Aggregate Accrual Revenue by division
+  const revenueByDivRes = await db.execute(sql`
+    WITH accrual_rev AS (${analysisAccrualRevenueSubquery()})
+    SELECT division_id AS "divisionId", COALESCE(SUM(amount), 0) AS "totalRevenue"
+    FROM accrual_rev
+    WHERE dt >= ${currentFY.start}::date AND dt < ${currentFY.end}::date
+    GROUP BY division_id
+  `);
+  const revenueByDiv = revenueByDivRes.rows as Array<{ divisionId: string; totalRevenue: string }>;
+
+  // Aggregate Cash Collected by division
+  const cashByDiv = await db
     .select({
       divisionId: income.divisionId,
-      totalIncome: sql<number>`coalesce(sum(${income.amount}), 0)`,
+      totalCashCollected: sql<number>`coalesce(sum(${income.amount}), 0)`,
     })
     .from(income)
     .where(and(gte(income.date, currentFY.start), lt(income.date, currentFY.end)))
@@ -318,19 +420,24 @@ export async function getDivisionQuotesMetrics(year: number) {
   // Fetch all divisions
   const allDivisions = await db.select().from(divisions).where(eq(divisions.isActive, true));
 
-  const results = allDivisions.map((div) => {
-    const i = incomeByDiv.find((x) => x.divisionId === div.id);
+  return allDivisions.map((div) => {
+    const rev = revenueByDiv.find((x) => x.divisionId === div.id);
+    const cash = cashByDiv.find((x) => x.divisionId === div.id);
     const q = quotesByDiv.find((x) => x.divisionId === div.id);
     const inv = invoicesByDiv.find((x) => x.divisionId === div.id);
 
     const totalCount = Number(q?.totalCount || 0);
     const wonCount = Number(q?.wonCount || 0);
     const conversionRate = totalCount > 0 ? (wonCount / totalCount) * 100 : 0;
+    const totalRevenue = Number(rev?.totalRevenue || 0);
+    const totalCashCollected = Number(cash?.totalCashCollected || 0);
 
     return {
       id: div.id,
       name: div.name,
-      totalIncome: Number(i?.totalIncome || 0),
+      totalRevenue,
+      totalCashCollected,
+      totalIncome: totalRevenue,
       totalInvoiced: Number(inv?.totalInvoiced || 0),
       totalQuoteValue: Number(q?.totalQuoteValue || 0),
       quoteCount: totalCount,
@@ -338,8 +445,6 @@ export async function getDivisionQuotesMetrics(year: number) {
       conversionRate,
     };
   });
-
-  return results;
 }
 
 export async function getThreeYearYoYComparison(currentYear: number) {
@@ -349,65 +454,73 @@ export async function getThreeYearYoYComparison(currentYear: number) {
     years.map(async (y) => {
       const fy = getFinancialYearRange(y);
 
-      const [inc] = await db
-        .select({
-          sum: sql<number>`coalesce(sum(${income.amount}), 0)`,
-          count: sql<number>`count(${income.id})`,
-        })
-        .from(income)
-        .where(and(gte(income.date, fy.start), lt(income.date, fy.end)));
-
-      // Actually need expenses from ledger or expenses table
-      // The audit plan mentions "Total Expenses & Profit Pool".
-      // I'll query `expenses` table
-      const { expenses } = await import('../schema/expenses');
-      const [exp] = await db
-        .select({ sum: sql<number>`coalesce(sum(${expenses.amount}), 0)` })
-        .from(expenses)
-        .where(and(gte(expenses.date, fy.start), lt(expenses.date, fy.end)));
-
-      const [inv] = await db
-        .select({
-          sum: sql<number>`coalesce(sum(${invoices.total}), 0)`,
-          count: sql<number>`count(${invoices.id})`,
-        })
-        .from(invoices)
-        .where(
-          and(
-            gte(invoices.invoiceDate, fy.start),
-            lt(invoices.invoiceDate, fy.end),
-            inArray(invoices.status, [
-              'issued',
-              'partially_paid',
-              'paid',
-              'overdue',
-              'written_off',
-            ]),
+      const [revRes, cashRes, expRes, inv, quo] = await Promise.all([
+        db.execute(sql`
+          WITH accrual_rev AS (${analysisAccrualRevenueSubquery()})
+          SELECT COALESCE(SUM(amount), 0) AS sum
+          FROM accrual_rev
+          WHERE dt >= ${fy.start}::date AND dt < ${fy.end}::date
+        `),
+        db
+          .select({
+            sum: sql<number>`coalesce(sum(${income.amount}), 0)`,
+            count: sql<number>`count(${income.id})`,
+          })
+          .from(income)
+          .where(and(gte(income.date, fy.start), lt(income.date, fy.end))),
+        db.execute(sql`
+          WITH opex AS (${analysisOperatingExpensesSubquery()})
+          SELECT COALESCE(SUM(amount), 0) AS sum
+          FROM opex
+          WHERE dt >= ${fy.start}::date AND dt < ${fy.end}::date
+        `),
+        db
+          .select({
+            sum: sql<number>`coalesce(sum(${invoices.total}), 0)`,
+            count: sql<number>`count(${invoices.id})`,
+          })
+          .from(invoices)
+          .where(
+            and(
+              gte(invoices.invoiceDate, fy.start),
+              lt(invoices.invoiceDate, fy.end),
+              inArray(invoices.status, [
+                'issued',
+                'partially_paid',
+                'paid',
+                'overdue',
+                'written_off',
+              ]),
+            ),
           ),
-        );
+        db
+          .select({
+            count: sql<number>`count(${quotations.id})`,
+            wonCount: sql<number>`sum(case when ${quotations.status} in ('accepted', 'converted') then 1 else 0 end)`,
+          })
+          .from(quotations)
+          .where(and(gte(quotations.quoteDate, fy.start), lt(quotations.quoteDate, fy.end))),
+      ]);
 
-      const [quo] = await db
-        .select({
-          count: sql<number>`count(${quotations.id})`,
-          wonCount: sql<number>`sum(case when ${quotations.status} in ('accepted', 'converted') then 1 else 0 end)`,
-        })
-        .from(quotations)
-        .where(and(gte(quotations.quoteDate, fy.start), lt(quotations.quoteDate, fy.end)));
-
-      const totalIncome = Number(inc?.sum || 0);
-      const totalExpenses = Number(exp?.sum || 0);
-      const totalInvoiced = Number(inv?.sum || 0);
-      const countQuotes = Number(quo?.count || 0);
-      const wonQuotes = Number(quo?.wonCount || 0);
+      const totalRevenue = Number((revRes.rows[0] as { sum?: string } | undefined)?.sum ?? 0);
+      const totalCashCollected = Number(cashRes[0]?.sum || 0);
+      const cashCount = Number(cashRes[0]?.count || 0);
+      const totalExpenses = Number((expRes.rows[0] as { sum?: string } | undefined)?.sum ?? 0);
+      const totalInvoiced = Number(inv[0]?.sum || 0);
+      const invCount = Number(inv[0]?.count || 0);
+      const countQuotes = Number(quo[0]?.count || 0);
+      const wonQuotes = Number(quo[0]?.wonCount || 0);
 
       return {
         year: y,
-        totalIncome,
+        totalRevenue,
+        totalCashCollected,
+        totalIncome: totalRevenue,
         totalExpenses,
-        netProfit: totalIncome - totalExpenses,
+        netProfit: totalRevenue - totalExpenses,
         totalInvoiced,
-        averageInvoice: Number(inv?.count || 0) > 0 ? totalInvoiced / Number(inv!.count) : 0,
-        averageTransaction: Number(inc?.count || 0) > 0 ? totalIncome / Number(inc!.count) : 0,
+        averageInvoice: invCount > 0 ? totalInvoiced / invCount : 0,
+        averageTransaction: cashCount > 0 ? totalCashCollected / cashCount : 0,
         quotesIssued: countQuotes,
         quoteConversionRate: countQuotes > 0 ? (wonQuotes / countQuotes) * 100 : 0,
       };
@@ -417,59 +530,44 @@ export async function getThreeYearYoYComparison(currentYear: number) {
   return results;
 }
 
-export async function getThreeYearMonthlyRevenue(currentYear: number) {
-  // Create a template for the 12 months (March = month 3 ... Feb = month 2)
-  const monthNames = [
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-    'Jan',
-    'Feb',
-  ];
+const THREE_YEAR_MONTH_NAMES = [
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+  'Jan',
+  'Feb',
+];
 
-  // We fetch all income for the last 3 years
-  const startFY = getFinancialYearRange(currentYear - 2).start;
-  const endFY = getFinancialYearRange(currentYear).end;
+function buildThreeYearMonthlyGrid(
+  currentYear: number,
+  rows: Array<{ dt: string; amount: string | number }>,
+) {
+  const results = THREE_YEAR_MONTH_NAMES.map((m, idx) => ({
+    month: m,
+    monthIndex: idx + 3 > 12 ? idx + 3 - 12 : idx + 3, // 3 to 12, then 1, 2
+    [currentYear]: 0,
+    [currentYear - 1]: 0,
+    [currentYear - 2]: 0,
+  }));
 
-  const rawIncome = await db
-    .select({
-      amount: income.amount,
-      date: income.date, // YYYY-MM-DD
-    })
-    .from(income)
-    .where(and(gte(income.date, startFY), lt(income.date, endFY)));
-
-  // Group into memory since SQLite/PG variations make grouped date parts complex
-  const results = monthNames.map((m, idx) => {
-    return {
-      month: m,
-      monthIndex: idx + 3 > 12 ? idx + 3 - 12 : idx + 3, // 3 to 12, then 1, 2
-      [currentYear]: 0,
-      [currentYear - 1]: 0,
-      [currentYear - 2]: 0,
-    };
-  });
-
-  for (const row of rawIncome) {
-    const yr = parseInt(row.date.slice(0, 4), 10);
-    const mo = parseInt(row.date.slice(5, 7), 10);
+  for (const row of rows) {
+    const dtStr = String(row.dt);
+    const yr = parseInt(dtStr.slice(0, 4), 10);
+    const mo = parseInt(dtStr.slice(5, 7), 10);
     const amount = Number(row.amount);
 
-    // Determine the FY it belongs to
-    // If month < 3, it belongs to the PREVIOUS calendar year's FY
     const fy = mo < 3 ? yr - 1 : yr;
-
     if (fy === currentYear || fy === currentYear - 1 || fy === currentYear - 2) {
       const resultRow = results.find((r) => r.monthIndex === mo);
       if (resultRow) {
-        resultRow[fy] += amount;
+        resultRow[fy] = (resultRow[fy] ?? 0) + amount;
       }
     }
   }
@@ -477,10 +575,48 @@ export async function getThreeYearMonthlyRevenue(currentYear: number) {
   return results;
 }
 
+/**
+ * 3-Year monthly Accrual Revenue series (GL >= 2026-03-01, invoices net < 2026-03-01).
+ */
+export async function getThreeYearMonthlyRevenue(currentYear: number) {
+  const startFY = getFinancialYearRange(currentYear - 2).start;
+  const endFY = getFinancialYearRange(currentYear).end;
+
+  const rawAccrual = await db.execute(sql`
+    WITH accrual_rev AS (${analysisAccrualRevenueSubquery()})
+    SELECT TO_CHAR(dt, 'YYYY-MM-DD') AS dt, amount
+    FROM accrual_rev
+    WHERE dt >= ${startFY}::date AND dt < ${endFY}::date
+  `);
+
+  return buildThreeYearMonthlyGrid(
+    currentYear,
+    rawAccrual.rows as Array<{ dt: string; amount: string }>,
+  );
+}
+
+/**
+ * 3-Year monthly Cash Collected series (`income` receipts) for the optional chart toggle.
+ */
+export async function getThreeYearMonthlyCashCollected(currentYear: number) {
+  const startFY = getFinancialYearRange(currentYear - 2).start;
+  const endFY = getFinancialYearRange(currentYear).end;
+
+  const rawIncome = await db
+    .select({
+      dt: income.date,
+      amount: income.amount,
+    })
+    .from(income)
+    .where(and(gte(income.date, startFY), lt(income.date, endFY)));
+
+  return buildThreeYearMonthlyGrid(currentYear, rawIncome);
+}
+
 export async function getClientConcentration(year: number) {
   const { start, end } = getFinancialYearRange(year);
 
-  // Get total income per client
+  // Get total cash collected per client
   const clientIncomeRaw = await db
     .select({
       clientId: income.clientId,
@@ -490,11 +626,14 @@ export async function getClientConcentration(year: number) {
     .where(and(gte(income.date, start), lt(income.date, end)))
     .groupBy(income.clientId);
 
-  // Get total invoiced per client
+  // Get total accrual revenue (invoiced net of discount/VAT) per client
   const clientInvoicedRaw = await db
     .select({
       clientId: invoices.clientId,
-      totalInvoiced: sql<number>`coalesce(sum(${invoices.total}), 0)`.mapWith(Number),
+      totalInvoiced:
+        sql<number>`coalesce(sum(${invoices.subtotal}::numeric - coalesce(${invoices.discountAmount}::numeric, 0)), 0)`.mapWith(
+          Number,
+        ),
     })
     .from(invoices)
     .where(
@@ -524,23 +663,21 @@ export async function getClientConcentration(year: number) {
 
   let overallTotalRevenue = 0;
   for (const client of allClients) {
-    const incAmt = incomeMap.get(client.id) || 0;
     const invAmt = invoicedMap.get(client.id) || 0;
-    overallTotalRevenue += Math.max(incAmt, invAmt);
+    overallTotalRevenue += invAmt;
   }
 
   const results = allClients.map((client) => {
-    const totalInc = incomeMap.get(client.id) || 0;
+    const totalCash = incomeMap.get(client.id) || 0;
     const totalInv = invoicedMap.get(client.id) || 0;
     const totalExp = expenseMap.get(client.id) || 0;
-    const netProfit = totalInc - totalExp;
-    const clientRevenue = Math.max(totalInc, totalInv);
-    const percentage = overallTotalRevenue > 0 ? (clientRevenue / overallTotalRevenue) * 100 : 0;
+    const netProfit = totalInv - totalExp;
+    const percentage = overallTotalRevenue > 0 ? (totalInv / overallTotalRevenue) * 100 : 0;
 
     return {
       id: client.id,
       name: client.name,
-      totalIncome: totalInc,
+      totalIncome: totalCash,
       totalInvoiced: totalInv,
       totalExpenses: totalExp,
       netProfit,
@@ -548,7 +685,7 @@ export async function getClientConcentration(year: number) {
     };
   });
 
-  // Filter out clients with no income/invoiced/expenses and sort by invoiced desc, then income desc
+  // Filter out clients with no income/invoiced/expenses and sort by invoiced desc, then cash desc
   return results
     .filter((r) => r.totalIncome > 0 || r.totalInvoiced > 0 || r.totalExpenses > 0)
     .sort((a, b) => b.totalInvoiced - a.totalInvoiced || b.totalIncome - a.totalIncome);
@@ -581,7 +718,7 @@ export async function getMonthlyFinancialsBreakdownForYear(year: number) {
     months.push({ period, monthLabel });
   }
 
-  // Get monthly income
+  // Get monthly cash collected
   const incomeRows = await db.execute(sql`
     SELECT TO_CHAR(date::date, 'YYYY-MM') AS month, COALESCE(SUM(amount), 0) AS total
     FROM income
@@ -589,45 +726,46 @@ export async function getMonthlyFinancialsBreakdownForYear(year: number) {
     GROUP BY TO_CHAR(date::date, 'YYYY-MM')
   `);
 
-  // Get monthly invoiced
-  const invoicedRows = await db.execute(sql`
-    SELECT TO_CHAR(invoice_date::date, 'YYYY-MM') AS month, COALESCE(SUM(total), 0) AS total
-    FROM invoices
-    WHERE EXTRACT(YEAR FROM (invoice_date::date - INTERVAL '2 months'))::int = ${Number(year)}
-      AND status IN ('issued', 'partially_paid', 'paid', 'overdue', 'written_off')
-    GROUP BY TO_CHAR(invoice_date::date, 'YYYY-MM')
+  // Get monthly accrual revenue (hybrid GL >= cutover + invoices < cutover)
+  const accrualRevRows = await db.execute(sql`
+    WITH accrual_rev AS (${analysisAccrualRevenueSubquery()})
+    SELECT TO_CHAR(dt, 'YYYY-MM') AS month, COALESCE(SUM(amount), 0) AS total
+    FROM accrual_rev
+    WHERE EXTRACT(YEAR FROM (dt - INTERVAL '2 months'))::int = ${Number(year)}
+    GROUP BY TO_CHAR(dt, 'YYYY-MM')
   `);
 
-  // Get monthly expenses
+  // Get monthly operating expenses (hybrid GL >= cutover + expenses < cutover)
   const expenseRows = await db.execute(sql`
-    SELECT TO_CHAR(date::date, 'YYYY-MM') AS month, COALESCE(SUM(amount), 0) AS total
-    FROM expenses
-    WHERE EXTRACT(YEAR FROM (date::date - INTERVAL '2 months'))::int = ${Number(year)}
-    GROUP BY TO_CHAR(date::date, 'YYYY-MM')
+    WITH opex AS (${analysisOperatingExpensesSubquery()})
+    SELECT TO_CHAR(dt, 'YYYY-MM') AS month, COALESCE(SUM(amount), 0) AS total
+    FROM opex
+    WHERE EXTRACT(YEAR FROM (dt - INTERVAL '2 months'))::int = ${Number(year)}
+    GROUP BY TO_CHAR(dt, 'YYYY-MM')
   `);
 
   const incomeMap = new Map((incomeRows.rows as any[]).map((r) => [r.month, Number(r.total)]));
-  const invoicedMap = new Map((invoicedRows.rows as any[]).map((r) => [r.month, Number(r.total)]));
+  const accrualMap = new Map((accrualRevRows.rows as any[]).map((r) => [r.month, Number(r.total)]));
   const expenseMap = new Map((expenseRows.rows as any[]).map((r) => [r.month, Number(r.total)]));
 
-  let prevIncome = 0;
+  let prevRevenue = 0;
   return months.map(({ period, monthLabel }, idx) => {
     const received = incomeMap.get(period) || 0;
-    const invoiced = invoicedMap.get(period) || 0;
+    const invoiced = accrualMap.get(period) || 0;
     const expensesAmt = expenseMap.get(period) || 0;
-    const netProfit = received - expensesAmt;
+    const netProfit = invoiced - expensesAmt;
 
     let momGrowth: number | null = null;
     if (idx > 0) {
-      if (prevIncome > 0) {
-        momGrowth = ((received - prevIncome) / prevIncome) * 100;
-      } else if (received > 0) {
+      if (prevRevenue > 0) {
+        momGrowth = ((invoiced - prevRevenue) / prevRevenue) * 100;
+      } else if (invoiced > 0) {
         momGrowth = 100;
       } else {
         momGrowth = 0;
       }
     }
-    prevIncome = received;
+    prevRevenue = invoiced;
 
     return {
       period,

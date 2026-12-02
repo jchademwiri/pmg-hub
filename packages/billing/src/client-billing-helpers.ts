@@ -168,8 +168,8 @@ export function adjustOpeningBalance(
 ): number {
   let balance = Number(baseBalance ?? 0);
   for (const note of creditNotes) {
-    const date = note.createdAt.toISOString().split('T')[0];
-    if (date < periodFrom && note.type !== 'overpayment') {
+    const date = note.createdAt.toISOString().split('T')[0] ?? '';
+    if (date && date < periodFrom && note.type !== 'overpayment') {
       balance -= Number(note.amount);
     }
   }

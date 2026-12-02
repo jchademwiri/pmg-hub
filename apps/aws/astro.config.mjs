@@ -72,6 +72,8 @@ export default defineConfig({
       filter: (page) => !page.includes("/discovery"),
       customPages: [
         "https://apexwebsolutions.co.za/",
+        "https://apexwebsolutions.co.za/projects",
+        "https://apexwebsolutions.co.za/blog",
         "https://apexwebsolutions.co.za/privacy",
         "https://apexwebsolutions.co.za/terms",
       ],

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
+import { auth, requireRole, type Session } from '@/lib/auth';
 import { generateReceiptPresignedUrl } from '@/lib/r2';
 
 export const dynamic = 'force-dynamic';
@@ -9,6 +9,9 @@ export async function GET(request: Request) {
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session?.user) {
       return new NextResponse('Unauthorized', { status: 401 });
+    }
+    if (!requireRole(session as Session, 'admin')) {
+      return new NextResponse('Forbidden', { status: 403 });
     }
 
     const { searchParams } = new URL(request.url);

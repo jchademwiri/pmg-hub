@@ -1,9 +1,36 @@
 import type { NextConfig } from 'next';
+import { loadEnvConfig } from '@next/env';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const appDir = dirname(fileURLToPath(import.meta.url));
 const monorepoRoot = resolve(appDir, '../..');
+loadEnvConfig(monorepoRoot);
+
+const isDev = process.env.NODE_ENV !== 'production';
+
+const SECURITY_HEADERS = [
+  { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
+  { key: 'X-Frame-Options', value: 'DENY' },
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+  {
+    key: 'Content-Security-Policy',
+    value: [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://va.vercel-scripts.com",
+      "style-src 'self' 'unsafe-inline'",
+      "font-src 'self' data: https://fonts.gstatic.com",
+      "img-src 'self' data: blob: https:",
+      "connect-src 'self' https://vitals.vercel-insights.com",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join('; '),
+  },
+];
 
 const nextConfig: NextConfig = {
   serverExternalPackages: ['takumi-pdf', '@takumi-rs/helpers', '@takumi-rs/core'],
@@ -34,15 +61,34 @@ const nextConfig: NextConfig = {
     agentUpgrade: 'security',
     optimizePackageImports: ['lucide-react', 'radix-ui', '@radix-ui/react-select'],
     serverActions: {
-      allowedOrigins: [
-        'localhost:3000',
-        'localhost:3001',
-        '192.168.0.190:3000',
-        '192.168.0.190:3001',
-      ],
+      allowedOrigins: isDev
+        ? [
+            'portal.playhousemedia.co.za',
+            'portal.tenderedgesolutions.co.za',
+            'client.playhousemedia.co.za',
+            'localhost:3000',
+            'localhost:3001',
+            '192.168.0.190:3000',
+            '192.168.0.190:3001',
+          ]
+        : [
+            'portal.playhousemedia.co.za',
+            'portal.tenderedgesolutions.co.za',
+            'client.playhousemedia.co.za',
+          ],
     },
   },
-  allowedDevOrigins: ['192.168.0.190', '192.168.0.190:3000', '192.168.0.190:3001'],
+  async headers() {
+    return [
+      {
+        source: '/(.*)',
+        headers: SECURITY_HEADERS,
+      },
+    ];
+  },
+  ...(isDev
+    ? { allowedDevOrigins: ['192.168.0.190', '192.168.0.190:3000', '192.168.0.190:3001'] }
+    : {}),
 };
 
 export default nextConfig;

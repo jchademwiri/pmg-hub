@@ -4,15 +4,19 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { db, clients, clientOnboardings, leads, eq } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 import { sendPortalInvitation } from './clients';
 
 export async function convertOnboardingToClient(
   onboardingId: string,
   options?: { sendPortalInvite?: boolean },
 ): Promise<{ error?: string; clientId?: string }> {
-  try {
-    const session = await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const result = await db.transaction(async (tx) => {
       // 1. Lock the onboarding row to avoid concurrent conversion
       const [onboarding] = await tx
@@ -116,9 +120,12 @@ export async function updateOnboardingStatus(
   status: 'pending' | 'converted' | 'rejected' | 'archived',
   notes?: string,
 ): Promise<{ error?: string }> {
-  try {
-    const session = await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     await db
       .update(clientOnboardings)
       .set({
@@ -138,8 +145,12 @@ export async function updateOnboardingStatus(
 }
 
 export async function deleteOnboarding(id: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     await db.delete(clientOnboardings).where(eq(clientOnboardings.id, id));
     revalidatePath('/relationships/onboarding');
     return {};

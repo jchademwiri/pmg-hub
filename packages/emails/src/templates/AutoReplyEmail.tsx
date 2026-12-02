@@ -88,7 +88,7 @@ AutoReplyEmail.PreviewProps = {
   whatsappNumber: '27745017094',
   companyName: 'Tender Edge Solutions',
   primaryColor: '#c9a227',
-  websiteUrl: 'https://www.tenderedgesolutions.co.za',
+  websiteUrl: 'https://tenderedgesolutions.co.za',
 };
 
 export default AutoReplyEmail;

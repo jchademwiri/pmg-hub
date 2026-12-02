@@ -1,24 +1,24 @@
 import * as React from 'react';
-import { getPortalSessionOrRedirect } from '@/lib/portal-session';
-import { getDb, divisionBillingSettings } from '@pmg/db';
+import { getScopedPortalDb } from '@/lib/portal-session';
+import { divisionBillingSettings } from '@pmg/db';
 import { eq } from 'drizzle-orm';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { User, Phone, Mail, Building, Shield } from 'lucide-react';
 import { ProfileEditForm } from './profile-edit-form';
 
 export default async function ProfilePage() {
-  const { client } = await getPortalSessionOrRedirect();
-  const db = getDb();
+  const { client, run } = await getScopedPortalDb();
 
-  // Fetch division billing settings for sales rep contact
+  // Fetch division billing settings for sales rep contact within RLS client context
   const divSettings = client.divisionId
-    ? (
-        await db
+    ? await run(async (db) => {
+        const [row] = await db
           .select()
           .from(divisionBillingSettings)
-          .where(eq(divisionBillingSettings.divisionId, client.divisionId))
-          .limit(1)
-      )[0]
+          .where(eq(divisionBillingSettings.divisionId, client.divisionId!))
+          .limit(1);
+        return row ?? null;
+      })
     : null;
 
   return (

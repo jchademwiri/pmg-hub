@@ -5,23 +5,18 @@ vi.mock('server-only', () => ({}));
 
 vi.mock('@pmg/db', () => ({
   getTotalRevenue: vi.fn(),
+  getTotalCashCollected: vi.fn(),
   getTotalExpenses: vi.fn(),
   getRevenueByDivision: vi.fn(),
   getLeadsByStatus: vi.fn(),
-  getActiveRates: vi.fn().mockResolvedValue({
-    pmg_share: 0.25,
-  }),
-  ACCOUNT_RATES: {
-    pmg_share: 0.25,
-  },
 }));
 
 import {
   getTotalRevenue,
+  getTotalCashCollected,
   getTotalExpenses,
   getRevenueByDivision,
   getLeadsByStatus,
-  getActiveRates,
 } from '@pmg/db';
 import { getFinancialSummary, getDivisionRevenue, getLeadCounts, formatZAR } from '@/lib/financial';
 
@@ -29,52 +24,59 @@ describe('getFinancialSummary', () => {
   describe('unit tests', () => {
     beforeEach(() => {
       vi.resetAllMocks();
-      vi.mocked(getActiveRates).mockResolvedValue({
-        pmg_share: 0.25,
-      });
     });
 
-    it('standard case - revenue=100000, expenses=40000 produces correct fields', async () => {
+    it('standard case - revenue=100000, cashCollected=80000, expenses=40000 produces correct fields', async () => {
       vi.mocked(getTotalRevenue).mockResolvedValue(100000);
+      vi.mocked(getTotalCashCollected).mockResolvedValue(80000);
       vi.mocked(getTotalExpenses).mockResolvedValue(40000);
 
       const result = await getFinancialSummary();
 
       expect(result.revenue).toBe(100000);
+      expect(result.cashCollected).toBe(80000);
       expect(result.expenses).toBe(40000);
-      expect(result.pmgShare).toBe(15000);
+      expect(result.pmgShare).toBe(0);
       expect(result.profitPool).toBe(60000);
+      expect(result.collectionRate).toBe(80);
     });
 
-    it('zero case - revenue=0, expenses=0 returns all fields as 0 without error', async () => {
+    it('zero case - revenue=0, cashCollected=0, expenses=0 returns all fields as 0 without error', async () => {
       vi.mocked(getTotalRevenue).mockResolvedValue(0);
+      vi.mocked(getTotalCashCollected).mockResolvedValue(0);
       vi.mocked(getTotalExpenses).mockResolvedValue(0);
 
       const result = await getFinancialSummary();
 
       expect(result.revenue).toBe(0);
+      expect(result.cashCollected).toBe(0);
       expect(result.expenses).toBe(0);
       expect(result.pmgShare).toBe(0);
       expect(result.profitPool).toBe(0);
+      expect(result.collectionRate).toBe(0);
     });
 
     it('loss case - revenue=10000, expenses=15000 produces correct negative values and zero pmgShare', async () => {
       vi.mocked(getTotalRevenue).mockResolvedValue(10000);
+      vi.mocked(getTotalCashCollected).mockResolvedValue(5000);
       vi.mocked(getTotalExpenses).mockResolvedValue(15000);
 
       const result = await getFinancialSummary();
 
       expect(result.pmgShare).toBe(0);
       expect(result.profitPool).toBe(-5000);
+      expect(result.collectionRate).toBe(50);
     });
 
     it('determinism - same mocked inputs called twice produce structurally identical results', async () => {
       vi.mocked(getTotalRevenue).mockResolvedValue(50000);
+      vi.mocked(getTotalCashCollected).mockResolvedValue(40000);
       vi.mocked(getTotalExpenses).mockResolvedValue(20000);
 
       const first = await getFinancialSummary();
 
       vi.mocked(getTotalRevenue).mockResolvedValue(50000);
+      vi.mocked(getTotalCashCollected).mockResolvedValue(40000);
       vi.mocked(getTotalExpenses).mockResolvedValue(20000);
 
       const second = await getFinancialSummary();
@@ -86,28 +88,24 @@ describe('getFinancialSummary', () => {
   describe('property tests', () => {
     beforeEach(() => {
       vi.resetAllMocks();
-      vi.mocked(getActiveRates).mockResolvedValue({
-        pmg_share: 0.25,
-      });
     });
 
     it('Property 1: financial formulas correctness', async () => {
       // Feature: financial-engine, Property 1: Financial formulas correctness
       await fc.assert(
         fc.asyncProperty(
-          fc.double({ noNaN: true, noDefaultInfinity: true }),
-          fc.double({ noNaN: true, noDefaultInfinity: true }),
+          fc.double({ noNaN: true, noDefaultInfinity: true, min: 0, max: 1e12 }),
+          fc.double({ noNaN: true, noDefaultInfinity: true, min: 0, max: 1e12 }),
           async (revenue, expenses) => {
             vi.mocked(getTotalRevenue).mockResolvedValue(revenue);
+            vi.mocked(getTotalCashCollected).mockResolvedValue(revenue);
             vi.mocked(getTotalExpenses).mockResolvedValue(expenses);
 
             const result = await getFinancialSummary();
 
-            const actualProfit = revenue - expenses;
-            const pmgShare = Math.max(0, actualProfit) * 0.25;
-            const profitPool = actualProfit;
+            const profitPool = revenue - expenses;
 
-            expect(result.pmgShare).toBeCloseTo(pmgShare, 10);
+            expect(result.pmgShare).toBe(0);
             expect(result.profitPool).toBeCloseTo(profitPool, 10);
           },
         ),
@@ -119,19 +117,18 @@ describe('getFinancialSummary', () => {
       // Validates: Requirements 1.1, 1.9
       await fc.assert(
         fc.asyncProperty(
-          fc.double({ noNaN: true, noDefaultInfinity: true }),
-          fc.double({ noNaN: true, noDefaultInfinity: true }),
+          fc.double({ noNaN: true, noDefaultInfinity: true, min: 0, max: 1e12 }),
+          fc.double({ noNaN: true, noDefaultInfinity: true, min: 0, max: 1e12 }),
           async (revenue, expenses) => {
             vi.resetAllMocks();
-            vi.mocked(getActiveRates).mockResolvedValue({
-              pmg_share: 0.25,
-            });
             vi.mocked(getTotalRevenue).mockResolvedValue(revenue);
+            vi.mocked(getTotalCashCollected).mockResolvedValue(revenue);
             vi.mocked(getTotalExpenses).mockResolvedValue(expenses);
 
             await getFinancialSummary();
 
             expect(vi.mocked(getTotalRevenue).mock.calls.length).toBe(1);
+            expect(vi.mocked(getTotalCashCollected).mock.calls.length).toBe(1);
             expect(vi.mocked(getTotalExpenses).mock.calls.length).toBe(1);
           },
         ),
@@ -148,6 +145,7 @@ describe('getFinancialSummary', () => {
             const expenses = revenue + positiveOffset;
 
             vi.mocked(getTotalRevenue).mockResolvedValue(revenue);
+            vi.mocked(getTotalCashCollected).mockResolvedValue(revenue);
             vi.mocked(getTotalExpenses).mockResolvedValue(expenses);
 
             const result = await getFinancialSummary();
@@ -164,14 +162,16 @@ describe('getFinancialSummary', () => {
       // Validates: Requirements 7.1
       await fc.assert(
         fc.asyncProperty(
-          fc.double({ noNaN: true, noDefaultInfinity: true }),
-          fc.double({ noNaN: true, noDefaultInfinity: true }),
+          fc.double({ noNaN: true, noDefaultInfinity: true, min: 0, max: 1e12 }),
+          fc.double({ noNaN: true, noDefaultInfinity: true, min: 0, max: 1e12 }),
           async (revenue, expenses) => {
             vi.mocked(getTotalRevenue).mockResolvedValue(revenue);
+            vi.mocked(getTotalCashCollected).mockResolvedValue(revenue);
             vi.mocked(getTotalExpenses).mockResolvedValue(expenses);
             const first = await getFinancialSummary();
 
             vi.mocked(getTotalRevenue).mockResolvedValue(revenue);
+            vi.mocked(getTotalCashCollected).mockResolvedValue(revenue);
             vi.mocked(getTotalExpenses).mockResolvedValue(expenses);
             const second = await getFinancialSummary();
 

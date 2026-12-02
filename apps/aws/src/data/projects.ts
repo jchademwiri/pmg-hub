@@ -1,4 +1,21 @@
-export const projects = [
+import type { ImageMetadata } from "astro";
+import oelGlobalImg from "@/assets/portfolio/oel-global.svg";
+import beccasSpaImg from "@/assets/portfolio/beccas-mobile-spa.svg";
+import phehlwanaGroupImg from "@/assets/portfolio/phehlwana-group.svg";
+import tenderEdgeImg from "@/assets/portfolio/tender-edge-solutions.svg";
+import livhuAndMusaImg from "@/assets/portfolio/livhu-and-musa-enterprise.png";
+import sithembeTransportImg from "@/assets/portfolio/sithembe-transport.svg";
+
+export interface PortfolioProject {
+  title: string;
+  category: string;
+  description: string;
+  url: string;
+  image: string;
+  bgImage: ImageMetadata;
+}
+
+export const projects: PortfolioProject[] = [
   {
     title: "OEL Global Services",
     category: "outsourcing and industrial logistics solutions",
@@ -6,8 +23,7 @@ export const projects = [
       "International outsourcing, remote staffing, and industrial logistics solutions for businesses across Africa, the UK, and North America.",
     url: "https://www.oelglobalservices.com/",
     image: "bg-linear-to-br from-blue-600 to-indigo-700",
-    bgImage:
-      "https://s0.wp.com/mshots/v1/https%3A%2F%2Fwww.oelglobalservices.com%2F?w=800&h=600",
+    bgImage: oelGlobalImg,
   },
   {
     title: "Becca's Mobile Spa",
@@ -16,8 +32,7 @@ export const projects = [
       "Bringing relaxation and rejuvenation to your doorstep with personalized mobile spa services, including massages, facials, and beauty treatments.",
     url: "https://beccas-mobile-spa-official-website.vercel.app/",
     image: "bg-linear-to-br from-rose-500 to-pink-600",
-    bgImage:
-      "https://s0.wp.com/mshots/v1/https%3A%2F%2Fbeccas-mobile-spa-official-website.vercel.app%2F?w=800&h=600",
+    bgImage: beccasSpaImg,
   },
   {
     title: "Phehlwana Group Investments",
@@ -26,18 +41,16 @@ export const projects = [
       "A Pretoria-based enterprise providing construction and civil engineering services alongside mechanical systems, plant hire, cleaning, and security solutions for government, corporate, and private clients.",
     url: "https://www.phehlwanagroup.co.za/",
     image: "bg-linear-to-br from-amber-600 to-orange-800",
-    bgImage:
-      "https://s0.wp.com/mshots/v1/https%3A%2F%2Fwww.phehlwanagroup.co.za%2F?w=800&h=600",
+    bgImage: phehlwanaGroupImg,
   },
   {
     title: "Tender Edge Solutions",
     category: "Tendering and Procurement Services",
     description:
       "Specializing in tendering and procurement services, Tender Edge Solutions helps businesses navigate the complexities of government and private sector tenders to secure lucrative contracts.",
-    url: "https://www.tenderedgesolutions.co.za/",
+    url: "https://tenderedgesolutions.co.za/",
     image: "bg-linear-to-br from-cyan-600 to-blue-800",
-    bgImage:
-      "https://s0.wp.com/mshots/v1/https%3A%2F%2Fwww.tenderedgesolutions.co.za%2F?w=800&h=600",
+    bgImage: tenderEdgeImg,
   },
   {
     title: "Livhu & Musa Enterprise",
@@ -46,8 +59,7 @@ export const projects = [
       "A Level 1 B-BBEE certified civil projects company based in Centurion, specializing in architectural spaces and infrastructure solutions for future development.",
     url: "https://www.livhuandmusa.co.za/",
     image: "bg-linear-to-br from-emerald-600 to-teal-800",
-    bgImage:
-      "https://s0.wp.com/mshots/v1/https%3A%2F%2Fwww.livhuandmusa.co.za%2F?w=800&h=600",
+    bgImage: livhuAndMusaImg,
   },
   {
     title: "Sithembe Transportation & Projects",
@@ -56,7 +68,6 @@ export const projects = [
       "A BBBEE Level 1 certified South African firm offering transportation and infrastructure development solutions, built on a foundation of quality delivery.",
     url: "https://www.sithembe.co.za/",
     image: "bg-linear-to-br from-slate-600 to-zinc-800",
-    bgImage:
-      "https://s0.wp.com/mshots/v1/https%3A%2F%2Fwww.sithembe.co.za%2F?w=800&h=600",
+    bgImage: sithembeTransportImg,
   },
 ];

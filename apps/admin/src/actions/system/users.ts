@@ -99,8 +99,13 @@ export async function inviteUser(formData: FormData): Promise<{ error?: string }
     }
     const inviteUrl = `${appUrl}/invite?token=${token}`;
 
+    const apiKey = process.env.PMG_RESEND_API_KEY?.trim();
+    if (!apiKey) {
+      return { error: 'Email service is not configured' };
+    }
+
     const emailClient = createEmailClient({
-      apiKey: process.env.PMG_RESEND_API_KEY!,
+      apiKey,
       from: `PMG Admin <${DEFAULT_EMAIL_FROM}>`,
       adminEmail: DEFAULT_EMAIL_FROM,
     });
@@ -325,8 +330,13 @@ export async function resendInvitation(invitationId: string): Promise<{ error?: 
 
     const inviteUrl = `${appUrl}/invite?token=${token}`;
 
+    const apiKey = process.env.PMG_RESEND_API_KEY?.trim();
+    if (!apiKey) {
+      return { error: 'Email service is not configured' };
+    }
+
     const emailClient = createEmailClient({
-      apiKey: process.env.PMG_RESEND_API_KEY!,
+      apiKey,
       from: `PMG Admin <${DEFAULT_EMAIL_FROM}>`,
       adminEmail: DEFAULT_EMAIL_FROM,
     });

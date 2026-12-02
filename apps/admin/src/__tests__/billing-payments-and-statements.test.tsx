@@ -53,6 +53,8 @@ vi.mock('@pmg/db', () => ({
   divisions: { id: 'divisions_id' },
   eq: vi.fn(),
   and: vi.fn(),
+  inArray: vi.fn(),
+  notInArray: vi.fn(),
   sql: Object.assign(
     (strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values }),
     { raw: (s: string) => s },
@@ -67,7 +69,9 @@ vi.mock('@pmg/db', () => ({
 import { getClientsWithBillingActivity, getAgingReport } from '@pmg/db';
 
 vi.mock('@/lib/auth', () => ({
-  getSessionOrRedirect: vi.fn().mockResolvedValue({ user: { id: 'user-1' } }),
+  getSessionOrRedirect: vi
+    .fn()
+    .mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } }),
 }));
 
 import { getSessionOrRedirect } from '@/lib/auth';
@@ -123,7 +127,9 @@ import StatementsPage from '@/app/(admin)/billing/statements/page';
 describe('Billing Payments and Statements Module', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(getSessionOrRedirect).mockResolvedValue({ user: { id: 'user-1' } } as any);
+    vi.mocked(getSessionOrRedirect).mockResolvedValue({
+      user: { id: 'user-1', role: 'admin', isActive: true },
+    } as any);
     vi.mocked(getAgingReport).mockResolvedValue([]);
     mockIsPeriodClosed.mockResolvedValue(false);
     mockGetMinAllowedDate.mockResolvedValue('2026-01-01');

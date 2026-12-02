@@ -9,7 +9,9 @@ vi.mock('server-only', () => ({}));
 vi.mock('@pmg/db', () => {
   const mockDb = {
     insert: vi.fn().mockReturnValue({
-      values: vi.fn().mockResolvedValue([{}]),
+      values: vi.fn().mockReturnValue({
+        returning: vi.fn().mockResolvedValue([{ id: 'exp-new' }]),
+      }),
     }),
     select: vi.fn().mockReturnValue({
       from: vi.fn().mockReturnValue({
@@ -70,6 +72,12 @@ import {
   getAllClients,
   getExpenseById,
 } from '@pmg/db';
+
+vi.mock('@/lib/accounting/posting', () => ({
+  postExpenseJournalEntry: vi.fn().mockResolvedValue({ entryId: 'je-exp-1' }),
+  voidExpenseJournalEntries: vi.fn().mockResolvedValue({ voidedCount: 1 }),
+  updateExpenseJournalEntry: vi.fn().mockResolvedValue({}),
+}));
 
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),

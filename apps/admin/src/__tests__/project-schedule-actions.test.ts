@@ -25,7 +25,9 @@ const mockGetDb = vi.fn().mockReturnValue(mockDbReturn);
 const mockDbCreateEntry = vi.fn();
 const mockRecalculateWaterfall = vi.fn();
 const mockRevalidatePath = vi.fn();
-const mockGetSession = vi.fn().mockResolvedValue({ user: { id: 'user-1' } });
+const mockGetSession = vi
+  .fn()
+  .mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } });
 
 vi.mock('@pmg/db', () => ({
   getDb: () => mockGetDb(),
@@ -44,7 +46,7 @@ vi.mock('@/lib/auth', () => ({ getSessionOrRedirect: mockGetSession }));
 describe('createProjectScheduleEntry — validation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetSession.mockResolvedValue({ user: { id: 'user-1' } });
+    mockGetSession.mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } });
     mockGetDb.mockReturnValue(mockDbReturn);
     mockRecalculateWaterfall.mockResolvedValue(undefined);
   });
@@ -105,7 +107,7 @@ describe('createProjectScheduleEntry — validation', () => {
 describe('createProjectScheduleEntry — success & date calc', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetSession.mockResolvedValue({ user: { id: 'user-1' } });
+    mockGetSession.mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } });
     mockGetDb.mockReturnValue(mockDbReturn);
     mockDbCreateEntry.mockResolvedValue({ id: 'new-tender-id' });
     mockRecalculateWaterfall.mockResolvedValue(undefined);

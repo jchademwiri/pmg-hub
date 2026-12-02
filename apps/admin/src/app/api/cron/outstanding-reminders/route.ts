@@ -1,22 +1,16 @@
 import { NextResponse } from 'next/server';
 import { authorizeCronRequest } from '@/lib/cron-auth';
-import { triggerAutomatedStatementsRun } from '@/actions/billing/automated-statements';
+import { runAutomatedStatementsInternal } from '@/lib/cron/internal-runners';
 
-export const dynamic = 'force-dynamic'; // Ensure no caching
+export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
 export async function GET(req: Request) {
-  // 1. Verify cron authorization
   const unauthorized = authorizeCronRequest(req);
   if (unauthorized) return unauthorized;
 
   try {
-    // 2. Execute the 3-stage lifecycle statement / reminder dispatcher (Option B):
-    // - 26th of Month: Retainer Monthly Statements (isRetainer = true, balance > 0)
-    // - Last Day of Month: Month-End Payment Due Courtesy Notice (balance > 0)
-    // - 8th of Month: Overdue-Only Reminders for prior month debt (balance > 0)
-    const result = await triggerAutomatedStatementsRun(undefined, {
-      isInternal: true,
+    const result = await runAutomatedStatementsInternal(undefined, {
       runType: 'auto',
     });
 
@@ -33,8 +27,7 @@ export async function GET(req: Request) {
     return NextResponse.json(
       {
         success: false,
-        error:
-          err instanceof Error ? err.message : 'Failed to process automated billing notifications.',
+        error: 'Failed to process automated billing notifications.',
       },
       { status: 500 },
     );

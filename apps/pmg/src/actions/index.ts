@@ -64,11 +64,11 @@ export const server = {
       bridgeDatabaseEnv(env);
 
       // Attempt to save to the database first
-      const db = getDb();
       let dbSaved = false;
       let isUpdate = false;
 
       try {
+        const db = getDb();
         const [pmgDivision] = await db
           .select({ id: divisions.id })
           .from(divisions)
@@ -193,7 +193,6 @@ export const server = {
       const env = import.meta.env as Record<string, string | undefined>;
       bridgeDatabaseEnv(env);
 
-      const db = getDb();
       let dbSaved = false;
 
       // Determine division name from slug or fallback
@@ -211,6 +210,7 @@ export const server = {
       let targetDivisionId: string | null = null;
 
       try {
+        const db = getDb();
         const [div] = await db
           .select({ id: divisions.id, name: divisions.name })
           .from(divisions)

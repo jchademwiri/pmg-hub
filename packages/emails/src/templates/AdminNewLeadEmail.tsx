@@ -146,7 +146,7 @@ AdminNewLeadEmail.PreviewProps = {
   package_type: 'TES Enquiry',
   companyName: 'Tender Edge Solutions',
   primaryColor: '#c9a227',
-  websiteUrl: 'https://www.tenderedgesolutions.co.za',
+  websiteUrl: 'https://tenderedgesolutions.co.za',
 };
 
 export default AdminNewLeadEmail;

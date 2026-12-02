@@ -12,6 +12,7 @@ import {
   recalculateProjectWaterfall,
 } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
 
 // ── Validation Schema ─────────────────────────────────────────────────────────
 
@@ -38,9 +39,12 @@ function isProjectScheduleStatus(status: string): status is ProjectScheduleEntry
 // ── Server Actions ────────────────────────────────────────────────────────────
 
 export async function createProjectScheduleEntry(formData: FormData): Promise<{ error?: string }> {
-  try {
-    const session = await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const raw = Object.fromEntries(formData) as Record<string, string>;
     if (raw.divisionId === '__none__') delete raw.divisionId;
     if (raw.description === '') delete raw.description;
@@ -115,9 +119,12 @@ export async function updateProjectScheduleEntry(
   id: string,
   formData: FormData,
 ): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const raw = Object.fromEntries(formData) as Record<string, string>;
     if (raw.divisionId === '__none__') delete raw.divisionId;
     if (raw.description === '') delete raw.description;
@@ -180,9 +187,12 @@ export async function updateProjectScheduleEntryJson(
   id: string,
   data: Record<string, unknown>,
 ): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const validation = UpdateProjectScheduleJsonSchema.safeParse(data);
     if (!validation.success) {
       return { error: validation.error.issues[0]?.message ?? 'Invalid update data' };
@@ -212,8 +222,12 @@ export async function updateProjectScheduleEntryJson(
 }
 
 export async function cancelProjectScheduleEntry(id: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     await cancelEntry(id);
     await recalculateProjectWaterfall();
     revalidatePath('/projects');
@@ -230,9 +244,12 @@ export async function transitionProjectStatusAction(
   id: string,
   newStatus: string,
 ): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     if (!isProjectScheduleStatus(newStatus)) {
       return { error: 'Invalid status transition.' };
     }
@@ -273,9 +290,12 @@ export async function transitionProjectStatusAction(
 }
 
 export async function reorderProjectsAction(ids: string[]): Promise<{ error?: string }> {
-  try {
-    await getSessionOrRedirect();
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
 
+  try {
     const db = getDb();
     for (let i = 0; i < ids.length; i++) {
       const id = ids[i];

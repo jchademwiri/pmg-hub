@@ -17,7 +17,7 @@ import {
   getYTDLabel,
   type MonthlyBudgetChartRow,
 } from '@/lib/financial';
-import { getSnapshotByPeriod, getAgingReport, getActiveRates } from '@pmg/db';
+import { getSnapshotByPeriod, getAgingReport, getCashCollectedByDivision } from '@pmg/db';
 import { DashboardShell } from '@/components/dashboard/dashboard-shell';
 import { getSASTParts } from '@/lib/format';
 
@@ -48,15 +48,14 @@ export default async function DashboardPage() {
     momData,
     expensesByDivision,
     currentPeriodSnapshot,
-    activeRates,
   ] = await Promise.all([
     getYTDSummary(),
     getPreviousYearYTDSummary(),
     getCurrentMonthSummary(),
     getPreviousMonthSummary(),
-    getDivisionRevenue(),
+    getCashCollectedByDivision(),
     getDivisionAR(),
-    getDivisionInvoiced(),
+    getDivisionRevenue(),
     getMonthlyFinancialsSeries(),
     getAgingReport(),
     getBudgetChartSeriesForYear(fiscalYear),
@@ -65,7 +64,6 @@ export default async function DashboardPage() {
     getMoMChartData(),
     getExpensesByDivision(),
     getSnapshotByPeriod(periodToClose),
-    getActiveRates().catch(() => ({ pmg_share: 0.25 })),
   ]);
 
   const olderYears = distinctReportYears.filter((y) => y < fiscalYear - 1).sort((a, b) => b - a);
@@ -84,8 +82,6 @@ export default async function DashboardPage() {
     [fiscalYear - 1]: prevYearBudgetChartSeries,
     ...Object.fromEntries(olderSeriesEntries),
   };
-
-  const pmgShareRate = activeRates?.pmg_share ?? 0.25;
 
   const labels = {
     current: getCurrentMonthLabel(),
@@ -131,7 +127,6 @@ export default async function DashboardPage() {
       currentPeriod={periodToClose}
       hasSnapshot={hasSnapshot}
       showCloseMonthButton={showCloseMonthButton}
-      pmgShareRate={pmgShareRate}
     />
   );
 }

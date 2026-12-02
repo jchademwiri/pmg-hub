@@ -5,6 +5,16 @@ import { useRouter } from 'next/navigation';
 import { Lock, Send, Ban } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
+import {
   Table,
   TableBody,
   TableCell,
@@ -37,6 +47,8 @@ export function JournalsTable({
 }: JournalsTableProps) {
   const router = useRouter();
   const [processing, setProcessing] = React.useState<string | null>(null);
+  const [voidTarget, setVoidTarget] = React.useState<JournalEntry | null>(null);
+  const [voidReason, setVoidReason] = React.useState('');
   const closedPeriodSet = React.useMemo(() => new Set(closedPeriods), [closedPeriods]);
 
   async function handlePost(id: string) {
@@ -51,16 +63,24 @@ export function JournalsTable({
     }
   }
 
-  async function handleVoid(id: string) {
-    const reason = prompt('Reason for voiding this entry (optional):');
-    if (reason === null) return;
+  function openVoidDialog(entry: JournalEntry) {
+    setVoidTarget(entry);
+    setVoidReason('');
+  }
+
+  async function handleConfirmVoid(e: React.FormEvent) {
+    e.preventDefault();
+    if (!voidTarget) return;
+    const id = voidTarget.id;
     setProcessing(id);
-    const result = await voidAction(id, reason);
+    const result = await voidAction(id, voidReason.trim());
     setProcessing(null);
     if (result.error) {
       toast.error(result.error);
     } else {
-      toast.success('Journal entry voided');
+      toast.success(`Journal entry ${voidTarget.entryNumber} voided`);
+      setVoidTarget(null);
+      setVoidReason('');
       router.refresh();
     }
   }
@@ -137,7 +157,7 @@ export function JournalsTable({
                             <Button
                               variant="ghost"
                               size="icon-sm"
-                              onClick={() => handleVoid(entry.id)}
+                              onClick={() => openVoidDialog(entry)}
                               disabled={processing === entry.id}
                               title="Void entry"
                               aria-label="Void entry"
@@ -155,6 +175,69 @@ export function JournalsTable({
           </Table>
         </>
       )}
+
+      <Dialog
+        open={voidTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && processing === null) {
+            setVoidTarget(null);
+            setVoidReason('');
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <form onSubmit={handleConfirmVoid}>
+            <DialogHeader>
+              <DialogTitle>Void Journal Entry</DialogTitle>
+              <DialogDescription>
+                {voidTarget ? (
+                  <>
+                    Void <span className="font-mono font-medium">{voidTarget.entryNumber}</span> (
+                    {fmtMonthYear(voidTarget.period)})? This reverses its ledger impact while
+                    preserving the audit trail.
+                  </>
+                ) : null}
+              </DialogDescription>
+            </DialogHeader>
+
+            {voidTarget && (
+              <div className="mt-3 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                <p className="font-medium text-foreground truncate">{voidTarget.description}</p>
+                <p className="mt-0.5">Date: {fmtDate(voidTarget.entryDate)}</p>
+              </div>
+            )}
+
+            <div className="mt-4 space-y-2">
+              <Label htmlFor="void-journal-reason">Reason for voiding (optional)</Label>
+              <Textarea
+                id="void-journal-reason"
+                rows={3}
+                value={voidReason}
+                onChange={(e) => setVoidReason(e.target.value)}
+                placeholder="e.g. Re-booking as Director's Loan in Nov 2026"
+                autoFocus
+              />
+            </div>
+
+            <DialogFooter className="mt-5">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setVoidTarget(null);
+                  setVoidReason('');
+                }}
+                disabled={processing !== null}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" variant="destructive" disabled={processing !== null}>
+                {processing !== null ? 'Voiding…' : 'Void Entry'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

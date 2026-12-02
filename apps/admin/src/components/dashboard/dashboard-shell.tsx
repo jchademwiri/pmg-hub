@@ -48,7 +48,6 @@ type Props = {
   hasSnapshot: boolean;
   currentPeriod: string;
   showCloseMonthButton: boolean;
-  pmgShareRate?: number;
 };
 
 const TABS: { key: Tab; label: string; shortLabel: string }[] = [
@@ -76,7 +75,6 @@ export function DashboardShell({
   hasSnapshot,
   currentPeriod,
   showCloseMonthButton,
-  pmgShareRate,
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
@@ -148,8 +146,6 @@ export function DashboardShell({
     over15: over15Balance,
     overdue: overdueBalance,
   } = summarizeAging(agingReport);
-
-  const resolvedPmgShareRate = pmgShareRate ?? 0.25;
 
   return (
     <div className="flex flex-col gap-5">
@@ -224,7 +220,6 @@ export function DashboardShell({
         previousSummary={activePreviousSummary}
         deltaLabel={activeDeltaLabel}
         sparklineData={sparklineData}
-        pmgShareRate={pmgShareRate}
       />
 
       {/* ── Row 3: Accounts Receivable Ageing Overview ── */}
@@ -251,7 +246,6 @@ export function DashboardShell({
           invoicedByDivision={invoicedByDivision}
           expensesByDivision={expensesByDivision}
           arByDivision={arByDivision}
-          pmgShareRate={resolvedPmgShareRate}
         />
       </section>
 

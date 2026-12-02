@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { getPortalSessionOrRedirect } from '@/lib/portal-session';
-import { getDb, creditNotes, eq, desc } from '@pmg/db';
+import { getScopedPortalDb } from '@/lib/portal-session';
+import { creditNotes, eq, desc } from '@pmg/db';
 import { Card, CardContent } from '@/components/ui/card';
 import { PiggyBank } from 'lucide-react';
 
@@ -15,15 +15,17 @@ function formatDate(d: Date | string) {
 }
 
 export default async function CreditNotesPage() {
-  const { client } = await getPortalSessionOrRedirect();
-  const db = getDb();
+  const { client, run } = await getScopedPortalDb();
 
-  // Fetch credit notes
-  const allCredits = await db
-    .select()
-    .from(creditNotes)
-    .where(eq(creditNotes.clientId, client.id))
-    .orderBy(desc(creditNotes.createdAt));
+  // Fetch credit notes within RLS client context
+  const allCredits = await run((db) =>
+    db
+      .select()
+      .from(creditNotes)
+      .where(eq(creditNotes.clientId, client.id))
+      .orderBy(desc(creditNotes.createdAt))
+      .limit(500),
+  );
 
   return (
     <div className="space-y-6">

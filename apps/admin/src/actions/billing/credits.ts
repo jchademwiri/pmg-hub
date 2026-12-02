@@ -18,6 +18,15 @@ import {
   inArray,
 } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
+import { hasSessionRole } from '@/lib/roles';
+import { runExpireCreditNotesInternal } from '@/lib/cron/internal-runners';
+
+class CreditValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CreditValidationError';
+  }
+}
 import { isPeriodClosed, getMinAllowedDate, getMinDateErrorMessage } from '@/lib/date-rules';
 import { getSASTToday } from '@/lib/format';
 import { generateCreditNoteNumber, deriveDivisionPrefix } from '@pmg/utils';
@@ -73,8 +82,9 @@ export interface CreditHistoryEntry {
 // Fetches the full credit balance and breakdown for a client.
 
 export async function getClientCreditSummary(clientId: string): Promise<CreditSummary> {
+  await getSessionOrRedirect();
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
 
     // Fetch all credit notes for this client
@@ -128,8 +138,9 @@ export async function getClientCreditSummary(clientId: string): Promise<CreditSu
 // but also checks credit_notes for any explicitly tracked credits.
 
 export async function getClientCreditBalanceV2(clientId: string): Promise<number> {
+  await getSessionOrRedirect();
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
 
     // 1. Sum all active credit notes for this client
@@ -179,8 +190,9 @@ export async function getClientCreditBalanceV2(clientId: string): Promise<number
 // Combines issued credit notes (+) and invoice credit applications (-).
 
 export async function getClientCreditHistory(clientId: string): Promise<CreditHistoryEntry[]> {
+  await getSessionOrRedirect();
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
 
     // 1. Fetch all credit notes for this client
@@ -268,8 +280,12 @@ export async function applyCreditToInvoice(
   invoiceId: string,
   amountToApply: number,
 ): Promise<{ error?: string; success?: boolean; applied?: number }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const db = getDb();
 
     // 1. Validate inputs
@@ -519,8 +535,12 @@ export async function applyCreditToInvoices(
   clientId: string,
   allocations: { invoiceId: string; amount: number }[],
 ): Promise<{ error?: string; success?: boolean; totalApplied?: number }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
 
     if (allocations.length === 0) {
@@ -553,16 +573,14 @@ export async function applyCreditToInvoices(
       return { error: `Insufficient credit. Available: R${creditBalance.toFixed(2)}` };
     }
 
-    const session = await getSessionOrRedirect();
-    let totalApplied = 0;
+    // Execute all allocations atomically inside one transaction so a late failure
+    // rolls back the whole batch cleanly.
+    const totalApplied = await db.transaction(async (tx) => {
+      let batchApplied = 0;
 
-    // Process each allocation in its own transaction with row locking
-    // (mirroring applyCreditToInvoice's pattern) so concurrent calls can't
-    // double-spend the same credit note or legacy income row.
-    for (const alloc of allocations) {
-      if (alloc.amount <= 0) continue;
+      for (const alloc of allocations) {
+        if (alloc.amount <= 0) continue;
 
-      const applied = await db.transaction(async (tx) => {
         let appliedThisInvoice = 0;
 
         // Lock the invoice row
@@ -572,14 +590,14 @@ export async function applyCreditToInvoices(
           .where(eq(invoices.id, alloc.invoiceId))
           .for('update');
 
-        if (!invoice) return 0;
-        if (invoice.status === 'void' || invoice.status === 'draft') return 0;
-        if (!invoice.clientId) return 0;
+        if (!invoice) continue;
+        if (invoice.status === 'void' || invoice.status === 'draft') continue;
+        if (!invoice.clientId) continue;
         if (invoice.clientId !== clientId) {
           console.warn(
             `applyCreditToInvoices: skipping invoice ${alloc.invoiceId} — belongs to a different client than the credit being spent.`,
           );
-          return 0;
+          continue;
         }
 
         // Calculate outstanding
@@ -598,7 +616,7 @@ export async function applyCreditToInvoices(
         const invoiceTotal = parseFloat(invoice.total);
         const outstanding = Math.max(0, invoiceTotal - totalAllocated);
 
-        if (outstanding <= 0) return 0;
+        if (outstanding <= 0) continue;
 
         const finalAmount = Math.min(alloc.amount, outstanding);
 
@@ -741,21 +759,11 @@ export async function applyCreditToInvoices(
             .where(eq(invoices.id, alloc.invoiceId));
         }
 
-        // Note: this used to also insert a synthetic `income` + `payment_allocations`
-        // row "for dashboard visibility" — removed for the same reason as in
-        // applyCreditToInvoice (see comment there): it double-counted credit
-        // applications wherever payment_allocations and creditApplications were
-        // summed together for the same invoice/client. Credit-note-sourced amounts
-        // are already tracked via `creditApplications`; legacy-income-sourced
-        // amounts are already tracked via the real `paymentAllocations` row
-        // inserted above (linking the existing income row) — neither needs a
-        // second synthetic record.
+        batchApplied += appliedThisInvoice;
+      }
 
-        return appliedThisInvoice;
-      });
-
-      totalApplied += applied;
-    }
+      return batchApplied;
+    });
 
     // Revalidate
     revalidatePath('/billing/invoices');
@@ -785,8 +793,12 @@ export async function createCreditNote(data: {
   expiresAt?: string;
   tx?: any;
 }): Promise<{ error?: string; creditNoteId?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const db = data.tx || getDb();
 
     if (data.amount <= 0) {
@@ -799,7 +811,6 @@ export async function createCreditNote(data: {
       return { error: getMinDateErrorMessage(minDate) };
     }
 
-    // Generate document number with division prefix
     const year = new Date().getFullYear();
 
     // Fetch division name for prefix
@@ -812,22 +823,26 @@ export async function createCreditNote(data: {
     const divisionName = divRow?.name ?? 'DIV';
     const prefix = deriveDivisionPrefix(divisionName);
 
-    const [lastNote] = await db
-      .select({ documentNumber: creditNotes.documentNumber })
-      .from(creditNotes)
-      .where(sql`${creditNotes.documentNumber} LIKE ${`${prefix}-CN-${year}-%`}`)
-      .orderBy(desc(creditNotes.documentNumber))
-      .limit(1);
-
-    let nextSeq = 1;
-    if (lastNote) {
-      const match = lastNote.documentNumber.match(/[A-Z]+-CN-\d{4}-(\d+)/);
-      if (match) nextSeq = parseInt(match[1], 10) + 1;
-    }
-
-    const documentNumber = generateCreditNoteNumber(divisionName, year, nextSeq);
-
     const insertAndPost = async (tx: any) => {
+      if (typeof tx.execute === 'function') {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`${prefix}-CN-${year}`}))`);
+      }
+
+      const [lastNote] = await tx
+        .select({ documentNumber: creditNotes.documentNumber })
+        .from(creditNotes)
+        .where(sql`${creditNotes.documentNumber} LIKE ${`${prefix}-CN-${year}-%`}`)
+        .orderBy(desc(creditNotes.documentNumber))
+        .limit(1);
+
+      let nextSeq = 1;
+      if (lastNote) {
+        const match = lastNote.documentNumber.match(/[A-Z]+-CN-\d{4}-(\d+)/);
+        if (match) nextSeq = parseInt(match[1], 10) + 1;
+      }
+
+      const documentNumber = generateCreditNoteNumber(divisionName, year, nextSeq);
+
       const [inserted] = await tx
         .insert(creditNotes)
         .values({
@@ -898,8 +913,12 @@ export async function createCreditNote(data: {
 // apart without a schema change. Voiding an invoice that consumed legacy
 // income via that fallback will not restore that income as available credit.
 export async function reverseCreditApplication(invoiceId: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const db = getDb();
 
     await db.transaction(async (tx) => {
@@ -995,8 +1014,12 @@ export async function updateCreditNote(data: {
   reason?: string;
   expiresAt?: string | null;
 }): Promise<{ error?: string; success?: boolean }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    await getSessionOrRedirect();
     const db = getDb();
 
     const [note] = await db.select().from(creditNotes).where(eq(creditNotes.id, data.creditNoteId));
@@ -1030,44 +1053,52 @@ export async function updateCreditNote(data: {
 // Voids a credit note (reverses it). Credit note must not be fully consumed.
 
 export async function voidCreditNote(creditNoteId: string): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const db = getDb();
 
-    const [note] = await db.select().from(creditNotes).where(eq(creditNotes.id, creditNoteId));
-
-    if (!note) return { error: 'Credit note not found.' };
-    if (note.status === 'void') return { error: 'Credit note is already voided.' };
-
-    // Check if credit has been applied to invoices
-    const [appAgg] = await db
-      .select({ total: sql<string>`coalesce(sum(${creditApplications.amount}), 0)` })
-      .from(creditApplications)
-      .where(eq(creditApplications.creditNoteId, creditNoteId));
-
-    const totalApplied = parseFloat(appAgg?.total ?? '0');
-
-    if (totalApplied > 0) {
-      return {
-        error: `Cannot void — R${totalApplied.toFixed(2)} of this credit is in use. Revoke applications first.`,
-      };
-    }
-
-    // Check if cash refunds have been issued against this credit note
-    const [refundAgg] = await db
-      .select({ total: sql<string>`coalesce(sum(${creditRefunds.amount}), 0)` })
-      .from(creditRefunds)
-      .where(eq(creditRefunds.creditNoteId, creditNoteId));
-
-    const totalRefunded = parseFloat(refundAgg?.total ?? '0');
-
-    if (totalRefunded > 0) {
-      return {
-        error: `Cannot void — R${totalRefunded.toFixed(2)} of this credit has already been refunded.`,
-      };
-    }
-
     await db.transaction(async (tx) => {
+      const [note] = await tx
+        .select()
+        .from(creditNotes)
+        .where(eq(creditNotes.id, creditNoteId))
+        .for('update');
+
+      if (!note) throw new CreditValidationError('Credit note not found.');
+      if (note.status === 'void') throw new CreditValidationError('Credit note is already voided.');
+
+      // Check if credit has been applied to invoices
+      const [appAgg] = await tx
+        .select({ total: sql<string>`coalesce(sum(${creditApplications.amount}), 0)` })
+        .from(creditApplications)
+        .where(eq(creditApplications.creditNoteId, creditNoteId));
+
+      const totalApplied = parseFloat(appAgg?.total ?? '0');
+
+      if (totalApplied > 0) {
+        throw new CreditValidationError(
+          `Cannot void — R${totalApplied.toFixed(2)} of this credit is in use. Revoke applications first.`,
+        );
+      }
+
+      // Check if cash refunds have been issued against this credit note
+      const [refundAgg] = await tx
+        .select({ total: sql<string>`coalesce(sum(${creditRefunds.amount}), 0)` })
+        .from(creditRefunds)
+        .where(eq(creditRefunds.creditNoteId, creditNoteId));
+
+      const totalRefunded = parseFloat(refundAgg?.total ?? '0');
+
+      if (totalRefunded > 0) {
+        throw new CreditValidationError(
+          `Cannot void — R${totalRefunded.toFixed(2)} of this credit has already been refunded.`,
+        );
+      }
+
       const voidRes = await voidCreditNoteJournalEntries(creditNoteId, session.user.id, tx);
       if (voidRes.error) {
         throw new Error(voidRes.error);
@@ -1091,6 +1122,9 @@ export async function voidCreditNote(creditNoteId: string): Promise<{ error?: st
 
     return {};
   } catch (err) {
+    if (err instanceof CreditValidationError) {
+      return { error: err.message };
+    }
     console.error('Failed to void credit note:', err);
     return { error: 'Failed to void credit note.' };
   }
@@ -1108,8 +1142,12 @@ export async function refundCredit(data: {
   reference?: string;
   description?: string;
 }): Promise<{ error?: string; refundId?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    const session = await getSessionOrRedirect();
     const db = getDb();
 
     if (data.amount <= 0) {
@@ -1122,29 +1160,35 @@ export async function refundCredit(data: {
       return { error: getMinDateErrorMessage(minDate) };
     }
 
-    // Fetch the credit note
-    const [note] = await db.select().from(creditNotes).where(eq(creditNotes.id, data.creditNoteId));
-
-    if (!note) {
-      return { error: 'Credit note not found.' };
-    }
-
-    if (note.status === 'void') {
-      return { error: 'Cannot refund a voided credit note.' };
-    }
-
-    if (note.status === 'expired') {
-      return { error: 'Cannot refund an expired credit note.' };
-    }
-
-    const remaining = parseFloat(note.amountRemaining);
-    if (remaining < data.amount) {
-      return { error: `Insufficient credit. Available remaining: R${remaining.toFixed(2)}` };
-    }
-
     let refundId: string | undefined;
 
     await db.transaction(async (tx) => {
+      // Lock the credit note row inside the transaction before checking balance
+      const [note] = await tx
+        .select()
+        .from(creditNotes)
+        .where(eq(creditNotes.id, data.creditNoteId))
+        .for('update');
+
+      if (!note) {
+        throw new CreditValidationError('Credit note not found.');
+      }
+
+      if (note.status === 'void') {
+        throw new CreditValidationError('Cannot refund a voided credit note.');
+      }
+
+      if (note.status === 'expired') {
+        throw new CreditValidationError('Cannot refund an expired credit note.');
+      }
+
+      const remaining = parseFloat(note.amountRemaining);
+      if (remaining < data.amount) {
+        throw new CreditValidationError(
+          `Insufficient credit. Available remaining: R${remaining.toFixed(2)}`,
+        );
+      }
+
       // 1. Create the refund record
       const [insertedRefund] = await tx
         .insert(creditRefunds)
@@ -1201,54 +1245,30 @@ export async function refundCredit(data: {
 
     return { refundId };
   } catch (err) {
+    if (err instanceof CreditValidationError) {
+      return { error: err.message };
+    }
     console.error('Failed to refund credit:', err);
     return { error: 'Failed to issue refund. Please try again.' };
   }
 }
 
 // ── expireCreditNotes ─────────────────────────────────────────────────────────
-// Checks and expires credit notes past their expiry date.
-// Intended to run as a cron job or manual batch.
+// Checks and expires credit notes past their expiry date (manual admin action).
 
-export async function expireCreditNotes(options?: {
-  isInternal?: boolean;
-}): Promise<{ expired?: number; error?: string }> {
+export async function expireCreditNotes(): Promise<{ expired?: number; error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
   try {
-    if (!options?.isInternal) {
-      await getSessionOrRedirect();
-    }
-    const db = getDb();
-    const now = new Date();
-
-    const expiredNotes = await db
-      .select()
-      .from(creditNotes)
-      .where(
-        and(
-          sql`${creditNotes.status} IN ('active', 'partially_applied')`,
-          sql`${creditNotes.amountRemaining} > 0`,
-          sql`${creditNotes.expiresAt} < ${now}`,
-        ),
-      );
-
-    let count = 0;
-    for (const note of expiredNotes) {
-      await db
-        .update(creditNotes)
-        .set({
-          status: 'expired',
-          updatedAt: now,
-        })
-        .where(eq(creditNotes.id, note.id));
-      count++;
-    }
-
-    if (count > 0) {
+    const result = await runExpireCreditNotesInternal();
+    if ((result.expired ?? 0) > 0) {
       revalidatePath('/billing/credits');
       revalidatePath('/dashboard');
     }
-
-    return { expired: count };
+    return result;
   } catch (err) {
     console.error('Failed to expire credit notes:', err);
     return { error: 'Failed to expire credit notes.' };

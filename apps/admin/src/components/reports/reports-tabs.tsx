@@ -85,9 +85,8 @@ export function ReportsTabs({
   // Calculate annual totals for waterfall and sankey flow diagram
   const totalRevenue = monthlyFinancials.reduce((sum, m) => sum + m.revenue, 0);
   const totalExpenses = monthlyFinancials.reduce((sum, m) => sum + m.expenses, 0);
-  const PMG_SHARE_RATE = pmgShareRate ?? 0.25;
   const totalProfitPool = totalRevenue - totalExpenses;
-  const totalPmgShare = Math.max(0, totalProfitPool) * PMG_SHARE_RATE;
+  const totalPmgShare = 0;
 
   // Map Sankey node IDs to drill-down types
   const nodeToDrillType: Record<string, DrilldownType> = {

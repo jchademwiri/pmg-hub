@@ -6,20 +6,22 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "check-types": "tsc --noEmit",
     "email:dev": "email dev --dir src/templates --port 3010"
   },
   "dependencies": {
     "@react-email/components": "^1.0.12",
-    "resend": "^6.30.0"
+    "resend": "^6.40.1"
   },
   "devDependencies": {
     "@pmg/typescript-config": "workspace:*",
-    "@react-email/ui": "6.11.3",
-    "@types/react": "^19.3.0",
+    "@types/node": "^22.15.3",
+    "@react-email/ui": "6.11.17",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "esbuild": "0.28.2",
-    "react-email": "6.11.3",
-    "typescript": "5.9.2"
+    "react-email": "6.11.17",
+    "typescript": "catalog:"
   },
   "peerDependencies": {
     "react": "^19.0.0",

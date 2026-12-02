@@ -6,11 +6,14 @@ import {
   addComplianceRecord as dbAddComplianceRecord,
   deleteComplianceRecord as dbDeleteComplianceRecord,
   updateComplianceRecord as dbUpdateComplianceRecord,
-  getDb,
+  ensureComplianceDocumentType,
   complianceDocuments,
   eq,
+  and,
 } from '@pmg/db';
-import { getPortalSessionOrRedirect } from '@/lib/portal-session';
+import { getScopedPortalDb } from '@/lib/portal-session';
+
+const UUID_SCHEMA = z.string().uuid();
 
 const ComplianceSchema = z
   .object({
@@ -34,10 +37,22 @@ const ComplianceSchema = z
     }
   });
 
-export async function addClientComplianceRecord(formData: FormData): Promise<{ error?: string }> {
-  try {
-    const { client } = await getPortalSessionOrRedirect();
+async function resolveAndPersistDocumentType(
+  documentType: string,
+  customName?: string,
+): Promise<{ documentType: string; customName: null }> {
+  if (documentType === 'CUSTOM') {
+    const trimmed = (customName ?? '').trim();
+    await ensureComplianceDocumentType(trimmed);
+    return { documentType: trimmed, customName: null };
+  }
+  return { documentType, customName: null };
+}
 
+export async function addClientComplianceRecord(formData: FormData): Promise<{ error?: string }> {
+  const { client } = await getScopedPortalDb();
+
+  try {
     const raw = Object.fromEntries(formData) as Record<string, string>;
     if (raw.customName === '') delete raw.customName;
 
@@ -47,9 +62,11 @@ export async function addClientComplianceRecord(formData: FormData): Promise<{ e
     }
 
     const parsed = result.data;
+    const resolved = await resolveAndPersistDocumentType(parsed.documentType, parsed.customName);
 
     await dbAddComplianceRecord({
       ...parsed,
+      ...resolved,
       clientId: client.id,
       uploadedBy: 'CLIENT',
       uploadedById: client.id,
@@ -66,15 +83,23 @@ export async function addClientComplianceRecord(formData: FormData): Promise<{ e
 }
 
 export async function deleteClientComplianceRecord(id: string): Promise<{ error?: string }> {
-  try {
-    const { client } = await getPortalSessionOrRedirect();
+  const { client, run } = await getScopedPortalDb();
 
-    // Security check: verify this document belongs to this client
-    const db = getDb();
-    const docs = await db.select().from(complianceDocuments).where(eq(complianceDocuments.id, id));
+  try {
+    if (!UUID_SCHEMA.safeParse(id).success) {
+      return { error: 'Invalid record identifier.' };
+    }
+
+    const docs = await run((db) =>
+      db
+        .select()
+        .from(complianceDocuments)
+        .where(and(eq(complianceDocuments.id, id), eq(complianceDocuments.clientId, client.id)))
+        .limit(1),
+    );
     const doc = docs[0];
 
-    if (!doc || doc.clientId !== client.id) {
+    if (!doc) {
       return { error: 'Unauthorized' };
     }
 
@@ -94,15 +119,23 @@ export async function updateClientComplianceRecord(
   id: string,
   formData: FormData,
 ): Promise<{ error?: string }> {
-  try {
-    const { client } = await getPortalSessionOrRedirect();
+  const { client, run } = await getScopedPortalDb();
 
-    // Security check: verify this document belongs to this client
-    const db = getDb();
-    const docs = await db.select().from(complianceDocuments).where(eq(complianceDocuments.id, id));
+  try {
+    if (!UUID_SCHEMA.safeParse(id).success) {
+      return { error: 'Invalid record identifier.' };
+    }
+
+    const docs = await run((db) =>
+      db
+        .select()
+        .from(complianceDocuments)
+        .where(and(eq(complianceDocuments.id, id), eq(complianceDocuments.clientId, client.id)))
+        .limit(1),
+    );
     const doc = docs[0];
 
-    if (!doc || doc.clientId !== client.id) {
+    if (!doc) {
       return { error: 'Unauthorized' };
     }
 
@@ -115,8 +148,12 @@ export async function updateClientComplianceRecord(
     }
 
     const parsed = result.data;
+    const resolved = await resolveAndPersistDocumentType(parsed.documentType, parsed.customName);
 
-    await dbUpdateComplianceRecord(id, parsed);
+    await dbUpdateComplianceRecord(id, {
+      ...parsed,
+      ...resolved,
+    });
 
     revalidatePath('/compliance');
     revalidatePath('/dashboard');

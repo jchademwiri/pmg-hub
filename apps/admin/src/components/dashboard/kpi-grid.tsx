@@ -151,7 +151,7 @@ function KpiCard({
   return (
     <Card
       size="sm"
-      className={`rounded-xl border ${borderClass} bg-gradient-to-tr from-card to-card/75 backdrop-blur-md shadow-none hover:-translate-y-1 hover:shadow-md hover:shadow-primary/5 transition-all duration-300 group`}
+      className={`h-full rounded-xl border ${borderClass} bg-gradient-to-tr from-card to-card/75 backdrop-blur-md shadow-none hover:-translate-y-1 hover:shadow-md hover:shadow-primary/5 transition-all duration-300 group`}
     >
       <CardHeader className="pb-1">
         <CardDescription className="text-muted-foreground text-[10px] sm:text-xs font-medium tracking-wide uppercase group-hover:text-foreground/80 transition-colors duration-200">
@@ -199,7 +199,6 @@ type Props = {
   previousSummary: PeriodSummary | null;
   deltaLabel?: string;
   sparklineData?: { revenue: number; expenses: number }[];
-  pmgShareRate?: number;
 };
 
 export function KpiGrid({
@@ -208,21 +207,22 @@ export function KpiGrid({
   previousSummary,
   deltaLabel,
   sparklineData = [],
-  pmgShareRate = 0.25,
 }: Props) {
   const [showAll, setShowAll] = useState(false);
 
-  const pmgDelta: Delta =
+  const cashCollected = summary.cashCollected ?? 0;
+  const collectionRate =
+    summary.collectionRate ??
+    (summary.revenue > 0 ? Math.min(100, (cashCollected / summary.revenue) * 100) : 0);
+
+  const cashDelta: Delta =
     deltas?.revenue && previousSummary
-      ? { current: summary.pmgShare, previous: previousSummary.pmgShare }
+      ? { current: cashCollected, previous: previousSummary.cashCollected ?? 0 }
       : null;
 
   // Map monthly data splits for the Sparkline components
   const revenueTrends = sparklineData.map((d) => d.revenue);
   const expensesTrends = sparklineData.map((d) => d.expenses);
-  const pmgShareTrends = sparklineData.map(
-    (d) => Math.max(0, d.revenue - d.expenses) * pmgShareRate,
-  );
   const profitPoolTrends = sparklineData.map((d) => d.revenue - d.expenses);
 
   return (
@@ -252,7 +252,7 @@ export function KpiGrid({
           sparklineColor={summary.profitPool < 0 ? 'text-red-500' : 'text-teal-500'}
           textColorClass={summary.profitPool < 0 ? 'text-red-600' : 'text-emerald-600'}
         />
-        <div className={`col-span-1 ${showAll ? 'block' : 'hidden lg:block'}`}>
+        <div className={`col-span-1 h-full ${showAll ? 'block' : 'hidden lg:block'}`}>
           <KpiCard
             label="Operating Expenses"
             value={summary.expenses}
@@ -269,13 +269,13 @@ export function KpiGrid({
             textColorClass="text-red-600"
           />
         </div>
-        <div className={`col-span-1 ${showAll ? 'block' : 'hidden lg:block'}`}>
+        <div className={`col-span-1 h-full ${showAll ? 'block' : 'hidden lg:block'}`}>
           <KpiCard
-            label={`PMG Share (${Math.round(pmgShareRate * 100)}%)`}
-            value={summary.pmgShare}
-            delta={pmgDelta ?? undefined}
+            label="Cash Collected"
+            value={cashCollected}
+            subtitle={`${collectionRate.toFixed(1)}% collected`}
+            delta={cashDelta ?? undefined}
             deltaLabel={deltaLabel}
-            sparklineData={pmgShareTrends}
             sparklineColor="text-blue-500"
             textColorClass="text-blue-600"
           />

@@ -32,7 +32,9 @@ const mocks = vi.hoisted(() => {
 vi.mock('server-only', () => ({}));
 
 vi.mock('@/lib/auth', () => ({
-  getSessionOrRedirect: vi.fn().mockResolvedValue({ user: { id: 'admin-123' } }),
+  getSessionOrRedirect: vi
+    .fn()
+    .mockResolvedValue({ user: { id: 'admin-123', role: 'admin', isActive: true } }),
 }));
 
 vi.mock('@/actions/crm/clients', () => ({

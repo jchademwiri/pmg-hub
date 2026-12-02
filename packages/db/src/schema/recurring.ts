@@ -111,6 +111,7 @@ export const recurringLineItems = pgTable(
     check('recurring_line_items_quantity_positive', sql`${t.quantity} > 0`),
     check('recurring_line_items_unit_price_non_negative', sql`"unit_price" >= 0`),
     index('recurring_line_items_recurring_id_idx').on(t.recurringInvoiceId),
+    index('recurring_line_items_item_id_idx').on(t.itemId),
   ],
 );
 
@@ -143,6 +144,7 @@ export const recurringExpenses = pgTable(
   (t) => [
     check('recurring_expenses_amount_positive', sql`${t.amount} > 0`),
     index('recurring_expenses_division_id_idx').on(t.divisionId),
+    index('recurring_expenses_client_id_idx').on(t.clientId),
     index('recurring_expenses_status_idx').on(t.status),
     index('recurring_expenses_next_due_date_idx').on(t.nextDueDate),
   ],

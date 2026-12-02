@@ -34,7 +34,9 @@ const mockGetDbBulk = vi.fn().mockReturnValue(mockBulkDb);
 const mockReorderDb = vi.fn();
 const mockRecalculateWaterfall = vi.fn();
 const mockRevalidatePath = vi.fn();
-const mockGetSessionBulk = vi.fn().mockResolvedValue({ user: { id: 'user-1' } });
+const mockGetSessionBulk = vi
+  .fn()
+  .mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } });
 
 vi.mock('@pmg/db', () => ({
   getDb: () => mockGetDbBulk(),
@@ -56,7 +58,7 @@ vi.mock('@/lib/auth', () => ({ getSessionOrRedirect: mockGetSessionBulk }));
 describe('bulkArchiveTenders', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetSessionBulk.mockResolvedValue({ user: { id: 'user-1' } });
+    mockGetSessionBulk.mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } });
     mockGetDbBulk.mockReturnValue(mockBulkDb);
     mockBulkReturning.mockResolvedValue([{ id: 'tender-1' }, { id: 'tender-2' }]);
     mockRecalculateWaterfall.mockResolvedValue(undefined);
@@ -94,7 +96,7 @@ describe('bulkArchiveTenders', () => {
 describe('bulkDeleteTenders', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetSessionBulk.mockResolvedValue({ user: { id: 'user-1' } });
+    mockGetSessionBulk.mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } });
     mockGetDbBulk.mockReturnValue(mockBulkDb);
     mockRecalculateWaterfall.mockResolvedValue(undefined);
   });
@@ -130,7 +132,7 @@ describe('bulkDeleteTenders', () => {
 describe('reorderProjectQueue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetSessionBulk.mockResolvedValue({ user: { id: 'user-1' } });
+    mockGetSessionBulk.mockResolvedValue({ user: { id: 'user-1', role: 'admin', isActive: true } });
   });
 
   it('calls reorderProjectQueue with ordered IDs on success', async () => {

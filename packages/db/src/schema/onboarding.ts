@@ -48,7 +48,10 @@ export const clientOnboardings = pgTable(
   },
   (t) => [
     index('onboarding_status_idx').on(t.status),
+    index('onboarding_division_id_idx').on(t.divisionId),
     index('onboarding_lead_id_idx').on(t.leadId),
+    index('onboarding_converted_client_id_idx').on(t.convertedClientId),
+    index('onboarding_reviewed_by_idx').on(t.reviewedBy),
     index('onboarding_created_at_idx').on(t.createdAt),
     index('onboarding_email_idx').on(t.email),
   ],
