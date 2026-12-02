@@ -179,6 +179,8 @@ describe('ClientEditForm', () => {
     portalInvitationSentAt: null,
     isRetainer: false,
     excludeFromAutoStatements: false,
+    billingMode: 'per_job' as const,
+    consolidatedBillingDay: null,
   };
 
   beforeEach(() => {

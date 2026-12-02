@@ -40,6 +40,7 @@ import {
   dividendPayouts,
   paymentAllocations,
   distributionSettings,
+  accountingPeriods,
   and,
   eq,
   inArray,
@@ -1159,6 +1160,127 @@ export async function updateExpenseJournalEntry(data: {
 
 // ── Catch-Up Posting for Historical Unposted Expenses ────────────────────────
 
+type UnpostedExpenseRow = Awaited<ReturnType<typeof getUnpostedExpensesReconciliation>>[number];
+
+async function postExpenseRowsToPeriod(params: {
+  rows: UnpostedExpenseRow[];
+  targetPeriod: string;
+  entryDateForRow: (exp: UnpostedExpenseRow) => string;
+  descriptionForRow: (exp: UnpostedExpenseRow) => string;
+  createdBy: string;
+}): Promise<{
+  error?: string;
+  postedCount?: number;
+  totalAmount?: number;
+  period?: string;
+}> {
+  const { rows, targetPeriod, entryDateForRow, descriptionForRow, createdBy } = params;
+  const db = getDb();
+
+  const bankMap = await getAccountsByCode([BANK_ACCOUNT_CODE], db);
+  const bankAccount = bankMap.get(BANK_ACCOUNT_CODE);
+  if (!bankAccount) {
+    return { error: `Required bank chart account (${BANK_ACCOUNT_CODE}) not found.` };
+  }
+
+  let postedCount = 0;
+  let totalAmount = 0;
+  const now = new Date();
+
+  await db.transaction(async (tx) => {
+    // Re-verify and lock period row inside the transaction to serialize with period close/lock
+    const txPeriod = await ensureOpenPeriod(targetPeriod, tx);
+    const [lockedPeriod] = await tx
+      .select({ status: accountingPeriods.status })
+      .from(accountingPeriods)
+      .where(eq(accountingPeriods.period, targetPeriod))
+      .for('update');
+    const effectiveStatus = lockedPeriod?.status ?? txPeriod.status;
+    if (effectiveStatus !== 'open') {
+      throw new Error(`Accounting period ${targetPeriod} is ${effectiveStatus}.`);
+    }
+
+    for (const exp of rows) {
+      if (!Number.isFinite(exp.amount) || exp.amount <= 0) continue;
+
+      // Re-check inside tx to guarantee idempotency against concurrent catch-up clicks
+      const existingPosted = await tx
+        .select({ id: journalEntries.id })
+        .from(journalEntries)
+        .where(
+          and(
+            eq(journalEntries.sourceTable, 'expenses'),
+            eq(journalEntries.sourceId, exp.id),
+            eq(journalEntries.status, 'posted'),
+          ),
+        )
+        .limit(1);
+      if (existingPosted.length > 0) continue;
+
+      const { account: expenseAccount, resolvedCode } = await resolveExpenseChartAccount(
+        exp.category,
+        tx,
+      );
+      if (!expenseAccount) {
+        throw new Error(
+          `Required chart account (${resolvedCode}) not found for category "${exp.category}".`,
+        );
+      }
+
+      const entryDate = entryDateForRow(exp);
+      const entryId = randomUUID();
+      const entryNumber = await getNextJournalEntryNumber(tx, entryDate);
+      const amountStr = exp.amount.toFixed(2);
+      const desc = descriptionForRow(exp);
+
+      await tx.insert(journalEntries).values({
+        id: entryId,
+        entryNumber,
+        entryDate,
+        period: targetPeriod,
+        divisionId: exp.divisionId,
+        description: desc,
+        status: 'posted',
+        sourceModule: 'expense',
+        sourceTable: 'expenses',
+        sourceId: exp.id,
+        sourceDocumentNumber: entryNumber,
+        postedAt: now,
+        postedBy: createdBy,
+        createdBy,
+      });
+
+      await tx.insert(journalLines).values([
+        {
+          id: randomUUID(),
+          journalEntryId: entryId,
+          accountId: expenseAccount.id,
+          debit: amountStr,
+          credit: null,
+          description: desc,
+        },
+        {
+          id: randomUUID(),
+          journalEntryId: entryId,
+          accountId: bankAccount.id,
+          debit: null,
+          credit: amountStr,
+          description: desc,
+        },
+      ]);
+
+      postedCount += 1;
+      totalAmount += exp.amount;
+    }
+  });
+
+  return {
+    postedCount,
+    totalAmount: Math.round(totalAmount * 100) / 100,
+    period: targetPeriod,
+  };
+}
+
 /**
  * Posts balanced adjusting journal entries in the current open accounting period
  * for any historical expenses that have no posted journal entry (e.g. expenses
@@ -1189,108 +1311,70 @@ export async function postUnpostedExpensesCatchUp(createdBy = 'system'): Promise
 
     const targetPeriod = openPeriod.period;
     const catchUpDate = `${targetPeriod}-01`;
-    const db = getDb();
-
-    const bankMap = await getAccountsByCode([BANK_ACCOUNT_CODE], db);
-    const bankAccount = bankMap.get(BANK_ACCOUNT_CODE);
-    if (!bankAccount) {
-      return { error: `Required bank chart account (${BANK_ACCOUNT_CODE}) not found.` };
-    }
-
-    let postedCount = 0;
-    let totalAmount = 0;
-    const now = new Date();
-
-    await db.transaction(async (tx) => {
-      // Re-verify period status inside the transaction to prevent race with period close/lock
-      const txPeriod = await ensureOpenPeriod(targetPeriod, tx);
-      if (txPeriod.status !== 'open') {
-        throw new Error(`Accounting period ${targetPeriod} is ${txPeriod.status}.`);
-      }
-
-      for (const exp of unposted) {
-        if (!Number.isFinite(exp.amount) || exp.amount <= 0) continue;
-
-        // Re-check inside tx to guarantee idempotency against concurrent catch-up clicks
-        const existingPosted = await tx
-          .select({ id: journalEntries.id })
-          .from(journalEntries)
-          .where(
-            and(
-              eq(journalEntries.sourceTable, 'expenses'),
-              eq(journalEntries.sourceId, exp.id),
-              eq(journalEntries.status, 'posted'),
-            ),
-          )
-          .limit(1);
-        if (existingPosted.length > 0) continue;
-
-        const { account: expenseAccount, resolvedCode } = await resolveExpenseChartAccount(
-          exp.category,
-          tx,
-        );
-        if (!expenseAccount) {
-          throw new Error(
-            `Required chart account (${resolvedCode}) not found for category "${exp.category}".`,
-          );
-        }
-
-        const entryId = randomUUID();
-        const entryNumber = await getNextJournalEntryNumber(tx, catchUpDate);
-        const amountStr = exp.amount.toFixed(2);
-        const baseDesc = exp.description?.trim() || exp.category;
-        const desc = `[Catch-Up from ${exp.date}] ${baseDesc}`;
-
-        await tx.insert(journalEntries).values({
-          id: entryId,
-          entryNumber,
-          entryDate: catchUpDate,
-          period: targetPeriod,
-          divisionId: exp.divisionId,
-          description: desc,
-          status: 'posted',
-          sourceModule: 'expense',
-          sourceTable: 'expenses',
-          sourceId: exp.id,
-          sourceDocumentNumber: entryNumber,
-          postedAt: now,
-          postedBy: createdBy,
-          createdBy,
-        });
-
-        await tx.insert(journalLines).values([
-          {
-            id: randomUUID(),
-            journalEntryId: entryId,
-            accountId: expenseAccount.id,
-            debit: amountStr,
-            credit: null,
-            description: desc,
-          },
-          {
-            id: randomUUID(),
-            journalEntryId: entryId,
-            accountId: bankAccount.id,
-            debit: null,
-            credit: amountStr,
-            description: desc,
-          },
-        ]);
-
-        postedCount += 1;
-        totalAmount += exp.amount;
-      }
+    return await postExpenseRowsToPeriod({
+      rows: unposted,
+      targetPeriod,
+      entryDateForRow: () => catchUpDate,
+      descriptionForRow: (exp) =>
+        `[Catch-Up from ${exp.date}] ${exp.description?.trim() || exp.category}`,
+      createdBy,
     });
-
-    return {
-      postedCount,
-      totalAmount: Math.round(totalAmount * 100) / 100,
-      period: targetPeriod,
-    };
   } catch (err) {
     console.error('Failed to post unposted expenses catch-up:', err);
     return {
       error: `Catch-up posting failed: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+/**
+ * Posts balanced journal entries for unposted expenses whose `date` falls inside
+ * the specified open `period` (YYYY-MM), using each expense's actual date.
+ */
+export async function postUnpostedExpensesForPeriod(
+  period: string,
+  createdBy = 'system',
+): Promise<{
+  error?: string;
+  postedCount?: number;
+  totalAmount?: number;
+  period?: string;
+}> {
+  if (!/^\d{4}-\d{2}$/.test(period)) {
+    return { error: 'Period must be YYYY-MM', postedCount: 0, totalAmount: 0, period };
+  }
+
+  try {
+    const allUnposted = await getUnpostedExpensesReconciliation();
+    const periodUnposted = allUnposted.filter((exp) => exp.date.slice(0, 7) === period);
+    if (periodUnposted.length === 0) {
+      return { postedCount: 0, totalAmount: 0, period };
+    }
+
+    const periodRecord = await ensureOpenPeriod(period);
+    if (periodRecord.status !== 'open') {
+      return {
+        error: `Accounting period ${period} is ${periodRecord.status}.`,
+        postedCount: 0,
+        totalAmount: 0,
+        period,
+      };
+    }
+
+    return await postExpenseRowsToPeriod({
+      rows: periodUnposted,
+      targetPeriod: period,
+      entryDateForRow: (exp) => exp.date,
+      descriptionForRow: (exp) => exp.description?.trim() || exp.category,
+      createdBy,
+    });
+  } catch (err) {
+    console.error(`Failed to post unposted expenses for period ${period}:`, err);
+    return {
+      error: `Period catch-up posting failed: ${err instanceof Error ? err.message : String(err)}`,
+      postedCount: 0,
+      totalAmount: 0,
+      period,
     };
   }
 }

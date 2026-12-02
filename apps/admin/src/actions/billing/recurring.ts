@@ -41,16 +41,10 @@ import { fmtDate, getSASTParts, getSASTToday } from '@/lib/format';
 import { getPortalBaseUrl } from '@/lib/portal-url';
 import { generateBillingPdf } from '@/lib/server-billing-pdf';
 import { isPeriodClosed, getMinAllowedDate, getMinDateErrorMessage } from '@/lib/date-rules';
+import { advanceNextRunDate } from '@/lib/recurring-schedule';
 import { runRecurringBillingInternal, type RecurringFrequency } from '@/lib/cron/internal-runners';
 
 export type { RecurringFrequency };
-
-const FREQUENCY_MONTHS: Record<RecurringFrequency, number> = {
-  monthly: 1,
-  quarterly: 3,
-  semi_annually: 6,
-  annually: 12,
-};
 
 export interface CreateRecurringInvoiceInput {
   divisionId: string;
@@ -283,22 +277,6 @@ function calculateInitialNextRunDate(cycleDay = 26): string {
   const maxDays = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
   const safeDay = Math.min(Math.max(1, cycleDay), maxDays);
   const d = new Date(Date.UTC(targetYear, targetMonth, safeDay));
-  return d.toISOString().slice(0, 10);
-}
-
-function advanceNextRunDate(
-  dateStr: string,
-  cycleDay = 26,
-  frequency: RecurringFrequency = 'monthly',
-): string {
-  const [y, m] = dateStr.split('-').map(Number);
-  const stepMonths = FREQUENCY_MONTHS[frequency] ?? 1;
-  const totalMonths = y! * 12 + (m! - 1) + stepMonths;
-  const nextYear = Math.floor(totalMonths / 12);
-  const nextMonth = totalMonths % 12; // 0-11
-  const maxDays = new Date(Date.UTC(nextYear, nextMonth + 1, 0)).getUTCDate();
-  const safeDay = Math.min(Math.max(1, cycleDay), maxDays);
-  const d = new Date(Date.UTC(nextYear, nextMonth, safeDay));
   return d.toISOString().slice(0, 10);
 }
 
@@ -660,6 +638,7 @@ export interface CreateRecurringExpenseInput {
   frequency?: RecurringFrequency;
   billingCycleDay?: number;
   nextDueDate?: string | null;
+  autoPost?: boolean;
   clientId?: string | null;
   notes?: string | null;
 }
@@ -672,6 +651,7 @@ export interface UpdateRecurringExpenseInput {
   frequency?: RecurringFrequency;
   billingCycleDay?: number;
   nextDueDate?: string | null;
+  autoPost?: boolean;
   clientId?: string | null;
   notes?: string | null;
 }
@@ -708,6 +688,7 @@ export async function createRecurringExpense(
         amount: String(data.amount.toFixed(2)),
         billingCycleDay: cycleDay,
         nextDueDate,
+        autoPost: data.autoPost ?? false,
         clientId: data.clientId || null,
         notes: data.notes || null,
         status: 'active',
@@ -756,6 +737,7 @@ export async function updateRecurringExpense(
         amount: String(data.amount.toFixed(2)),
         billingCycleDay: cycleDay,
         nextDueDate,
+        autoPost: data.autoPost ?? false,
         clientId: data.clientId || null,
         notes: data.notes || null,
         updatedAt: new Date(),
@@ -805,6 +787,7 @@ export async function getRecurringExpenseDetail(
         amount: recurringExpenses.amount,
         billingCycleDay: recurringExpenses.billingCycleDay,
         nextDueDate: sql<string>`${recurringExpenses.nextDueDate}::text`,
+        autoPost: recurringExpenses.autoPost,
         clientId: recurringExpenses.clientId,
         notes: recurringExpenses.notes,
         status: recurringExpenses.status,
@@ -843,6 +826,50 @@ export async function setRecurringExpenseStatus(
   }
 }
 
+export async function setRecurringExpenseAutoPost(
+  id: string,
+  autoPost: boolean,
+): Promise<{ error?: string }> {
+  const session = await getSessionOrRedirect();
+  if (!hasSessionRole(session, 'admin')) {
+    return { error: 'Unauthorized: Admin role required.' };
+  }
+
+  try {
+    const db = getDb();
+    if (autoPost) {
+      const [sub] = await db
+        .select({
+          nextDueDate: sql<string>`${recurringExpenses.nextDueDate}::text`,
+        })
+        .from(recurringExpenses)
+        .where(eq(recurringExpenses.id, id))
+        .limit(1);
+
+      if (!sub) {
+        return { error: 'Subscription not found.' };
+      }
+
+      if (await isPeriodClosed(String(sub.nextDueDate).slice(0, 10))) {
+        return {
+          error:
+            'Cannot enable auto-post while the next due date falls in a closed accounting period. Reschedule the next due date to an open period first.',
+        };
+      }
+    }
+
+    await db
+      .update(recurringExpenses)
+      .set({ autoPost, updatedAt: new Date() })
+      .where(eq(recurringExpenses.id, id));
+
+    revalidatePath('/finance/recurring');
+    return {};
+  } catch {
+    return { error: 'Failed to update auto-post setting.' };
+  }
+}
+
 /**
  * Marks a recurring vendor subscription as paid:
  * Creates an official row in `expenses`, posts `Dr 5020/5010 / Cr 1010 Bank`,
@@ -850,7 +877,8 @@ export async function setRecurringExpenseStatus(
  */
 export async function markRecurringExpenseAsPaid(
   id: string,
-  paymentDateOrOptions?: string | { paymentDate?: string; actualAmount?: number },
+  paymentDateOrOptions?:
+    string | { paymentDate?: string; actualAmount?: number; expectedDueDate?: string },
 ): Promise<{ error?: string; expenseId?: string }> {
   const session = await getSessionOrRedirect();
   if (!hasSessionRole(session, 'admin')) {
@@ -870,27 +898,58 @@ export async function markRecurringExpenseAsPaid(
       return { error: getMinDateErrorMessage(minDate) };
     }
 
-    const [subscription] = await db
-      .select()
-      .from(recurringExpenses)
-      .where(eq(recurringExpenses.id, id))
-      .limit(1);
-
-    if (!subscription) return { error: 'Subscription not found.' };
-
-    const amountNum =
-      opts.actualAmount != null && Number.isFinite(opts.actualAmount)
-        ? opts.actualAmount
-        : parseFloat(subscription.amount);
-    if (!Number.isFinite(amountNum) || amountNum <= 0) {
-      return { error: 'Payment amount must be greater than 0.' };
-    }
-    const amountStr = amountNum.toFixed(2);
-    const expenseDescription = subscription.notes?.trim()
-      ? `${subscription.vendorName.trim()} — ${subscription.notes.trim()}`
-      : subscription.vendorName.trim();
-
     const createdExpenseId = await db.transaction(async (tx) => {
+      const [subscription] = await tx
+        .select()
+        .from(recurringExpenses)
+        .where(eq(recurringExpenses.id, id))
+        .for('update');
+
+      if (!subscription) {
+        throw new Error('Subscription not found.');
+      }
+
+      const currentDueDate = String(subscription.nextDueDate).slice(0, 10);
+      if (opts.expectedDueDate) {
+        const expectedDue = String(opts.expectedDueDate).slice(0, 10);
+        if (currentDueDate !== expectedDue) {
+          throw new Error(
+            'This subscription occurrence has already been processed or rescheduled. Please refresh and try again.',
+          );
+        }
+      }
+
+      const marker = `[Auto: ${subscription.id}]`;
+      const [existingAuto] = await tx
+        .select({ id: expenses.id })
+        .from(expenses)
+        .where(
+          and(
+            eq(expenses.divisionId, subscription.divisionId),
+            sql`${expenses.date} = ${currentDueDate}::date`,
+            sql`${expenses.description} LIKE ${`%${marker}%`}`,
+          ),
+        )
+        .limit(1);
+
+      if (existingAuto) {
+        throw new Error(
+          'This subscription occurrence was already auto-posted. Please refresh to view the updated schedule.',
+        );
+      }
+
+      const amountNum =
+        opts.actualAmount != null && Number.isFinite(opts.actualAmount)
+          ? opts.actualAmount
+          : parseFloat(subscription.amount);
+      if (!Number.isFinite(amountNum) || amountNum <= 0) {
+        throw new Error('Payment amount must be greater than 0.');
+      }
+      const amountStr = amountNum.toFixed(2);
+      const expenseDescription = subscription.notes?.trim()
+        ? `${subscription.vendorName.trim()} — ${subscription.notes.trim()}`
+        : subscription.vendorName.trim();
+
       // 1. Insert official expense
       const [exp] = await tx
         .insert(expenses)

@@ -65,6 +65,7 @@ export type RecurringExpenseRow = {
   nextDueDate: string;
   lastPaidDate: string | null;
   status: 'active' | 'paused' | 'cancelled';
+  autoPost: boolean;
   clientId: string | null;
   clientName: string | null;
   notes: string | null;
@@ -221,6 +222,7 @@ export async function getAllRecurringExpenses(filters?: {
       nextDueDate: sql<string>`${recurringExpenses.nextDueDate}::text`,
       lastPaidDate: sql<string | null>`${recurringExpenses.lastPaidDate}::text`,
       status: recurringExpenses.status,
+      autoPost: recurringExpenses.autoPost,
       clientId: recurringExpenses.clientId,
       clientName: clients.name,
       notes: recurringExpenses.notes,

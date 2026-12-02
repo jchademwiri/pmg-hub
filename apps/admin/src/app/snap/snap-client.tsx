@@ -3,7 +3,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Camera, CheckCircle2, Lock, ShieldCheck, Upload, Inbox, FileText, X } from 'lucide-react';
+import {
+  Camera,
+  CheckCircle2,
+  Lock,
+  ShieldCheck,
+  Upload,
+  Inbox,
+  FileText,
+  X,
+  Loader2,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -16,6 +26,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+
+const OCR_SUPPORTED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_OCR_FILE_SIZE = 10 * 1024 * 1024; // 10MB
+type EditableField = 'amount' | 'date' | 'description' | 'category';
 
 const QUICK_CHIPS = [
   'Stationery',
@@ -47,6 +61,9 @@ export function SnapClient({
 }: SnapClientProps) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const manuallyEditedRef = useRef<Set<EditableField>>(new Set());
+  const ocrPopulatedRef = useRef<Set<EditableField>>(new Set());
+  const ocrRequestIdRef = useRef(0);
 
   // PIN unlock state
   const [pin, setPin] = useState('');
@@ -54,6 +71,7 @@ export function SnapClient({
 
   // Capture form state
   const [submitting, setSubmitting] = useState(false);
+  const [isScanning, setIsScanning] = useState(false);
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState<string>('');
   const [divisionId, setDivisionId] = useState(defaultDivisionId);
@@ -70,13 +88,21 @@ export function SnapClient({
   }, [defaultDivisionId, divisionId]);
 
   useEffect(() => {
-    if (!receiptFile || !receiptFile.type.startsWith('image/')) {
+    if (
+      !receiptFile ||
+      !receiptFile.type.startsWith('image/') ||
+      typeof URL.createObjectURL !== 'function'
+    ) {
       setPreviewUrl(null);
       return;
     }
     const url = URL.createObjectURL(receiptFile);
     setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
+    return () => {
+      if (typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(url);
+      }
+    };
   }, [receiptFile]);
 
   const chipCategories = useMemo(() => {
@@ -85,6 +111,19 @@ export function SnapClient({
       return { label: chip, value: matched ?? chip };
     });
   }, [categories]);
+
+  const markEdited = (field: EditableField) => {
+    manuallyEditedRef.current.add(field);
+    ocrPopulatedRef.current.delete(field);
+  };
+
+  const clearOcrOwnedFields = () => {
+    if (ocrPopulatedRef.current.has('amount')) setAmount('');
+    if (ocrPopulatedRef.current.has('description')) setDescription('');
+    if (ocrPopulatedRef.current.has('category')) setCategory('');
+    if (ocrPopulatedRef.current.has('date')) setDate(todayStr);
+    ocrPopulatedRef.current.clear();
+  };
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,7 +162,103 @@ export function SnapClient({
 
   const clearReceipt = () => {
     setReceiptFile(null);
+    setIsScanning(false);
+    ocrRequestIdRef.current += 1;
+    clearOcrOwnedFields();
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleReceiptChange = (file: File | null) => {
+    setReceiptFile(file);
+    const requestId = ++ocrRequestIdRef.current;
+    clearOcrOwnedFields();
+
+    if (
+      !file ||
+      !OCR_SUPPORTED_MIME_TYPES.has(file.type.toLowerCase()) ||
+      file.size === 0 ||
+      file.size > MAX_OCR_FILE_SIZE
+    ) {
+      setIsScanning(false);
+      return;
+    }
+
+    const ocrFormData = new FormData();
+    ocrFormData.set('receipt', file);
+    if (categories.length > 0) {
+      ocrFormData.set('categories', JSON.stringify(categories));
+    }
+
+    setIsScanning(true);
+    void fetch('/api/quick-snap/ocr', {
+      method: 'POST',
+      body: ocrFormData,
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json()) as {
+          skipped?: boolean;
+          data?: {
+            amount: number | null;
+            date: string | null;
+            vendor: string | null;
+            category: string | null;
+            description: string | null;
+          };
+        };
+      })
+      .then((payload) => {
+        if (requestId !== ocrRequestIdRef.current) return;
+        if (!payload || payload.skipped || !payload.data) return;
+
+        const {
+          amount: ocrAmount,
+          date: ocrDate,
+          vendor,
+          category: ocrCategory,
+          description: ocrDesc,
+        } = payload.data;
+
+        if (ocrAmount !== null && ocrAmount > 0 && !manuallyEditedRef.current.has('amount')) {
+          setAmount(ocrAmount.toFixed(2));
+          ocrPopulatedRef.current.add('amount');
+        }
+
+        if (ocrDate && ocrDate <= todayStr && !manuallyEditedRef.current.has('date')) {
+          setDate(ocrDate);
+          ocrPopulatedRef.current.add('date');
+        }
+
+        const nextDescription =
+          vendor && ocrDesc
+            ? ocrDesc.toLowerCase().includes(vendor.toLowerCase())
+              ? ocrDesc
+              : `${vendor} — ${ocrDesc}`
+            : vendor || ocrDesc || '';
+
+        if (nextDescription && !manuallyEditedRef.current.has('description')) {
+          setDescription(nextDescription);
+          ocrPopulatedRef.current.add('description');
+        }
+
+        if (ocrCategory && !manuallyEditedRef.current.has('category')) {
+          const matchedCategory =
+            categories.find((c) => c.toLowerCase() === ocrCategory.toLowerCase()) ??
+            chipCategories.find((c) => c.value.toLowerCase() === ocrCategory.toLowerCase())?.value;
+          if (matchedCategory) {
+            setCategory(matchedCategory);
+            ocrPopulatedRef.current.add('category');
+          }
+        }
+      })
+      .catch(() => {
+        // Keep manual entry unblocked when OCR fails
+      })
+      .finally(() => {
+        if (requestId === ocrRequestIdRef.current) {
+          setIsScanning(false);
+        }
+      });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -173,6 +308,9 @@ export function SnapClient({
       setAmount('');
       setDescription('');
       setCategory('');
+      setDate(todayStr);
+      manuallyEditedRef.current.clear();
+      ocrPopulatedRef.current.clear();
       clearReceipt();
     } catch {
       toast.error('Network error while uploading receipt. Please try again.');
@@ -307,14 +445,25 @@ export function SnapClient({
           <form onSubmit={handleSubmit} className="flex flex-col gap-5">
             {/* Receipt Camera / File Capture */}
             <div className="space-y-2">
-              <Label>Receipt Photo / PDF</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label>Receipt Photo / PDF</Label>
+                {isScanning && (
+                  <span
+                    role="status"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium"
+                  >
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Scanning receipt...
+                  </span>
+                )}
+              </div>
               <input
                 ref={fileInputRef}
                 type="file"
                 accept="image/*,application/pdf"
                 capture="environment"
                 className="hidden"
-                onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
+                onChange={(e) => handleReceiptChange(e.target.files?.[0] ?? null)}
               />
 
               {receiptFile ? (
@@ -388,7 +537,10 @@ export function SnapClient({
                 min="0.01"
                 placeholder="0.00"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => {
+                  markEdited('amount');
+                  setAmount(e.target.value);
+                }}
                 className="text-2xl font-mono h-12"
               />
             </div>
@@ -403,7 +555,10 @@ export function SnapClient({
                     <button
                       key={chip.label}
                       type="button"
-                      onClick={() => setCategory(active ? '' : chip.value)}
+                      onClick={() => {
+                        markEdited('category');
+                        setCategory(active ? '' : chip.value);
+                      }}
                       className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
                         active
                           ? 'bg-primary text-primary-foreground border-primary'
@@ -416,7 +571,13 @@ export function SnapClient({
                 })}
               </div>
               {categories.length > 0 && (
-                <Select value={category} onValueChange={setCategory}>
+                <Select
+                  value={category}
+                  onValueChange={(value) => {
+                    markEdited('category');
+                    setCategory(value);
+                  }}
+                >
                   <SelectTrigger className="min-h-9 text-xs">
                     <SelectValue placeholder="Or pick any category..." />
                   </SelectTrigger>
@@ -438,7 +599,10 @@ export function SnapClient({
                 id="snap-desc"
                 placeholder="e.g. Makro paper, PostNet, Uber"
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) => {
+                  markEdited('description');
+                  setDescription(e.target.value);
+                }}
               />
             </div>
 
@@ -466,7 +630,10 @@ export function SnapClient({
                   type="date"
                   value={date}
                   max={todayStr}
-                  onChange={(e) => setDate(e.target.value)}
+                  onChange={(e) => {
+                    markEdited('date');
+                    setDate(e.target.value);
+                  }}
                   required
                 />
               </div>

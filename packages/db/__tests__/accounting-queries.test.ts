@@ -721,3 +721,101 @@ describe('reopenPeriod — locked-period guard', () => {
     await expect(reopenPeriod('2026-03', mockTx)).rejects.toThrow('permanently locked');
   });
 });
+
+describe('lockPeriod — state transition guards', () => {
+  it('throws when attempting to lock an open period (must be closed first)', async () => {
+    const { lockPeriod } = await import('../src/queries/accounting');
+    const mockUpdate = vi.fn();
+    const mockTx = {
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn().mockResolvedValue([{ period: '2026-05', status: 'open' }]),
+          })),
+        })),
+      })),
+      update: mockUpdate,
+    };
+
+    await expect(lockPeriod('2026-05', 'admin-1', mockTx)).rejects.toThrow(
+      'must be closed before it can be locked',
+    );
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('returns cleanly without issuing an update when period is already locked', async () => {
+    const { lockPeriod } = await import('../src/queries/accounting');
+    const mockUpdate = vi.fn();
+    const mockTx = {
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn().mockResolvedValue([{ period: '2026-04', status: 'locked' }]),
+          })),
+        })),
+      })),
+      update: mockUpdate,
+    };
+
+    await expect(lockPeriod('2026-04', 'admin-1', mockTx)).resolves.toBeUndefined();
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('throws if period was reopened before the conditional lock update ran', async () => {
+    const { lockPeriod } = await import('../src/queries/accounting');
+    let selectCall = 0;
+    const mockTx = {
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn().mockImplementation(async () => {
+              selectCall += 1;
+              return selectCall === 1
+                ? [{ period: '2026-05', status: 'closed' }]
+                : [{ status: 'open' }];
+            }),
+          })),
+        })),
+      })),
+      update: vi.fn(() => ({
+        set: vi.fn(() => ({
+          where: vi.fn(() => ({
+            returning: vi.fn().mockResolvedValue([]),
+          })),
+        })),
+      })),
+    };
+
+    await expect(lockPeriod('2026-05', 'admin-1', mockTx)).rejects.toThrow(
+      'must be closed before it can be locked',
+    );
+  });
+
+  it('remains idempotent if a concurrent lock commits before the conditional update runs', async () => {
+    const { lockPeriod } = await import('../src/queries/accounting');
+    let selectCall = 0;
+    const mockTx = {
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn().mockImplementation(async () => {
+              selectCall += 1;
+              return selectCall === 1
+                ? [{ period: '2026-05', status: 'closed' }]
+                : [{ status: 'locked' }];
+            }),
+          })),
+        })),
+      })),
+      update: vi.fn(() => ({
+        set: vi.fn(() => ({
+          where: vi.fn(() => ({
+            returning: vi.fn().mockResolvedValue([]),
+          })),
+        })),
+      })),
+    };
+
+    await expect(lockPeriod('2026-05', 'admin-1', mockTx)).resolves.toBeUndefined();
+  });
+});

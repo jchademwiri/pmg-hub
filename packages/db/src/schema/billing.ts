@@ -17,6 +17,7 @@ import { relations, sql } from 'drizzle-orm';
 import { divisions } from './divisions';
 import { clients } from './clients';
 import { income } from './income';
+import { projectScheduleEntries } from './project-schedule';
 
 // ── Enums ─────────────────────────────────────────────────────────────────────
 
@@ -201,6 +202,9 @@ export const billingLineItems = pgTable(
     // depending on document_type. Application layer enforces integrity.
     documentId: uuid('document_id').notNull(),
     itemId: uuid('item_id').references(() => billingItems.id, { onDelete: 'set null' }),
+    projectId: uuid('project_id').references(() => projectScheduleEntries.id, {
+      onDelete: 'set null',
+    }),
     sortOrder: integer('sort_order').notNull().default(0),
     description: text('description').notNull(),
     quantity: numeric('quantity', { precision: 10, scale: 2 }).notNull(),
@@ -224,6 +228,7 @@ export const billingLineItems = pgTable(
     check('billing_line_items_discount_amount_non_negative', sql`"discount_amount" >= 0`),
     index('billing_line_items_document_idx').on(t.documentType, t.documentId),
     index('billing_line_items_item_id_idx').on(t.itemId),
+    index('billing_line_items_project_id_idx').on(t.projectId),
   ],
 );
 

@@ -12,6 +12,7 @@ export interface EmailPayload {
   to: string;
   subject: string;
   react: React.ReactElement;
+  text?: string;
   replyTo?: string;
   cc?: string | string[];
   bcc?: string | string[];
@@ -63,6 +64,7 @@ export async function sendEmail(config: ResendConfig, payload: EmailPayload): Pr
           to: payload.to,
           subject: payload.subject,
           react: payload.react,
+          ...(payload.text ? { text: payload.text } : {}),
           attachments: payload.attachments,
           replyTo: payload.replyTo,
           cc: payload.cc,

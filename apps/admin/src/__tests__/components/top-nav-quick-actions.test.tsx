@@ -30,7 +30,7 @@ describe('TopNavQuickActions', () => {
     mockUsePathname.mockReset();
   });
 
-  it('renders Quote, Invoice, Payment, and Expense on /dashboard without Client or Lead', () => {
+  it('renders Quote, Invoice, Payment, Expense, and Snap Receipt on /dashboard without Client or Lead', () => {
     mockUsePathname.mockReturnValue('/dashboard');
     render(<TopNavQuickActions />);
 
@@ -46,10 +46,11 @@ describe('TopNavQuickActions', () => {
       'href',
       '/billing/payments/add',
     );
-    expect(screen.getByRole('link', { name: /expense/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /^expense$/i })).toHaveAttribute(
       'href',
       '/finance/expenses?new=1',
     );
+    expect(screen.getByRole('link', { name: /snap receipt/i })).toHaveAttribute('href', '/snap');
     expect(screen.queryByRole('link', { name: /client/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /lead/i })).not.toBeInTheDocument();
   });
@@ -95,14 +96,26 @@ describe('TopNavQuickActions', () => {
     );
   });
 
-  it('renders only Expense on /finance', () => {
+  it('renders Expense and Snap Receipt on /finance', () => {
     mockUsePathname.mockReturnValue('/finance');
     render(<TopNavQuickActions />);
 
     const links = screen.getAllByRole('link');
-    expect(links).toHaveLength(1);
+    expect(links).toHaveLength(2);
     expect(links[0]).toHaveAttribute('href', '/finance/expenses?new=1');
     expect(links[0]).toHaveTextContent(/expense/i);
+    expect(links[1]).toHaveAttribute('href', '/snap');
+    expect(links[1]).toHaveTextContent(/snap receipt/i);
+  });
+
+  it('renders Snap Receipt on /finance/expenses', () => {
+    mockUsePathname.mockReturnValue('/finance/expenses');
+    render(<TopNavQuickActions />);
+
+    const links = screen.getAllByRole('link');
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute('href', '/snap');
+    expect(links[0]).toHaveTextContent(/snap receipt/i);
   });
 
   it('renders nothing on /insights', () => {

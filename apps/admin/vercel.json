@@ -9,7 +9,7 @@
     },
     {
       "path": "/api/cron/close-month",
-      "schedule": "0 0 6 * *"
+      "schedule": "0 4 1-15 * *"
     },
     {
       "path": "/api/cron/database-backup",
@@ -18,6 +18,10 @@
     {
       "path": "/api/cron/backup-retention",
       "schedule": "30 1 * * 0"
+    },
+    {
+      "path": "/api/cron/overdue-invoices",
+      "schedule": "0 5 * * *"
     },
     {
       "path": "/api/cron/recurring-billing",
@@ -30,6 +34,14 @@
     {
       "path": "/api/cron/outstanding-reminders",
       "schedule": "10 6 * * *"
+    },
+    {
+      "path": "/api/cron/recurring-expenses",
+      "schedule": "15 6 * * *"
+    },
+    {
+      "path": "/api/cron/consolidated-drafts",
+      "schedule": "0 14 28-31 * *"
     },
     {
       "path": "/api/cron/billing-digest",

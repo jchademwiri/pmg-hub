@@ -4,15 +4,18 @@ import {
   foreignKey,
   index,
   integer,
+  numeric,
   pgEnum,
   pgTable,
   text,
   timestamp,
   uuid,
+  varchar,
 } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { clients } from './clients';
 import { divisions } from './divisions';
+import { billingItems, invoices } from './billing';
 
 // ── Enums ─────────────────────────────────────────────────────────────────────
 
@@ -43,6 +46,15 @@ export const projectTaskStatusEnum = pgEnum('project_task_status', [
   'completed',
 ]);
 
+export const projectBillingStatusEnum = pgEnum('project_billing_status', [
+  'unbilled',
+  'ready_to_bill',
+  'invoiced',
+  'non_billable',
+]);
+
+export type ProjectBillingStatus = (typeof projectBillingStatusEnum.enumValues)[number];
+
 // ── Main table ────────────────────────────────────────────────────────────────
 
 export const projectScheduleEntries = pgTable(
@@ -71,6 +83,17 @@ export const projectScheduleEntries = pgTable(
     sortOrder: integer('sort_order'),
     blockers: text('blockers'),
     outcome: projectScheduleOutcomeEnum('outcome'),
+    billingItemId: uuid('billing_item_id').references(() => billingItems.id, {
+      onDelete: 'set null',
+    }),
+    billableQuantity: numeric('billable_quantity', { precision: 10, scale: 2 })
+      .notNull()
+      .default('1'),
+    billableAmount: numeric('billable_amount', { precision: 12, scale: 2 }),
+    billingStatus: projectBillingStatusEnum('billing_status').notNull().default('unbilled'),
+    billingPeriod: varchar('billing_period', { length: 7 }),
+    invoiceId: uuid('invoice_id').references(() => invoices.id, { onDelete: 'set null' }),
+    invoicedAt: timestamp('invoiced_at', { withTimezone: true }),
     createdBy: text('created_by').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }),
@@ -80,6 +103,9 @@ export const projectScheduleEntries = pgTable(
     index('project_schedule_closing_date_idx').on(t.closingDate),
     index('project_schedule_client_id_idx').on(t.clientId),
     index('project_schedule_division_id_idx').on(t.divisionId),
+    index('project_schedule_billing_item_id_idx').on(t.billingItemId),
+    index('project_schedule_billing_queue_idx').on(t.clientId, t.billingStatus, t.billingPeriod),
+    index('project_schedule_invoice_id_idx').on(t.invoiceId),
   ],
 );
 
@@ -157,6 +183,14 @@ export const projectScheduleEntriesRelations = relations(
     division: one(divisions, {
       fields: [projectScheduleEntries.divisionId],
       references: [divisions.id],
+    }),
+    billingItem: one(billingItems, {
+      fields: [projectScheduleEntries.billingItemId],
+      references: [billingItems.id],
+    }),
+    invoice: one(invoices, {
+      fields: [projectScheduleEntries.invoiceId],
+      references: [invoices.id],
     }),
     progressSections: many(projectProgressSections),
   }),

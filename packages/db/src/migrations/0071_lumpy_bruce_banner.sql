@@ -1,0 +1,1 @@
+CREATE INDEX "project_schedule_billing_item_id_idx" ON "project_schedule_entries" USING btree ("billing_item_id");

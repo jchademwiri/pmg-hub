@@ -46,12 +46,14 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { Switch } from '@/components/ui/switch';
 import { SearchableClientSelect } from '@/components/billing/searchable-client-select';
 import { formatZAR, fmtDateLong } from '@/lib/format';
 import {
   createRecurringExpense,
   updateRecurringExpense,
   setRecurringExpenseStatus,
+  setRecurringExpenseAutoPost,
   markRecurringExpenseAsPaid,
   type RecurringFrequency,
 } from '@/app/actions/recurring-actions';
@@ -111,6 +113,7 @@ export function OutboundSubscriptionsTab({
   const [frequency, setFrequency] = useState<RecurringFrequency>('monthly');
   const [amount, setAmount] = useState('');
   const [nextDueDate, setNextDueDate] = useState(() => defaultNextDueDate(1, todayStr));
+  const [autoPost, setAutoPost] = useState(false);
   const [ownership, setOwnership] = useState<'own' | 'client'>('own');
   const [clientId, setClientId] = useState('');
 
@@ -156,6 +159,7 @@ export function OutboundSubscriptionsTab({
     setFrequency('monthly');
     setAmount('');
     setNextDueDate(defaultNextDueDate(1, todayStr));
+    setAutoPost(false);
     setOwnership('own');
     setClientId('');
     setModalOpen(true);
@@ -170,6 +174,7 @@ export function OutboundSubscriptionsTab({
     setFrequency(exp.frequency || 'monthly');
     setAmount(String(parseFloat(exp.amount) || ''));
     setNextDueDate(exp.nextDueDate || defaultNextDueDate(exp.billingCycleDay || 1, todayStr));
+    setAutoPost(Boolean(exp.autoPost));
     setOwnership(exp.clientId ? 'client' : 'own');
     setClientId(exp.clientId || '');
     setModalOpen(true);
@@ -199,6 +204,7 @@ export function OutboundSubscriptionsTab({
       frequency,
       billingCycleDay: Math.min(Math.max(1, cycleDay), 28),
       nextDueDate,
+      autoPost,
       clientId: ownership === 'client' ? clientId : null,
       notes: notes.trim() || null,
     };
@@ -233,6 +239,20 @@ export function OutboundSubscriptionsTab({
     });
   }
 
+  function handleToggleAutoPost(exp: RecurringExpenseRow, nextValue: boolean) {
+    startTransition(async () => {
+      const res = await setRecurringExpenseAutoPost(exp.id, nextValue);
+      if (res.error) onNotify({ type: 'error', text: res.error });
+      else
+        onNotify({
+          type: 'success',
+          text: nextValue
+            ? `Enabled auto-post on due date for ${exp.vendorName}.`
+            : `Disabled auto-post on due date for ${exp.vendorName}.`,
+        });
+    });
+  }
+
   function openLogPayment(exp: RecurringExpenseRow) {
     setPayTarget(exp);
     setPayDate(todayStr);
@@ -251,6 +271,7 @@ export function OutboundSubscriptionsTab({
       const res = await markRecurringExpenseAsPaid(payTarget.id, {
         paymentDate: payDate,
         actualAmount,
+        expectedDueDate: payTarget.nextDueDate,
       });
       if (res.error) {
         onNotify({ type: 'error', text: res.error });
@@ -510,6 +531,18 @@ export function OutboundSubscriptionsTab({
                             Next due: {exp.nextDueDate ? fmtDateLong(exp.nextDueDate) : '—'}
                             {exp.lastPaidDate && ` · Last paid: ${fmtDateLong(exp.lastPaidDate)}`}
                           </div>
+                          <div className="mt-1.5 flex items-center gap-2">
+                            <Switch
+                              size="sm"
+                              checked={Boolean(exp.autoPost)}
+                              onCheckedChange={(checked) => handleToggleAutoPost(exp, checked)}
+                              disabled={isPending}
+                              aria-label={`Auto-post on due date for ${exp.vendorName}`}
+                            />
+                            <span className="text-[11px] text-muted-foreground">
+                              Auto-post on due date
+                            </span>
+                          </div>
                         </TableCell>
                         <TableCell className="text-right font-mono tabular-nums">
                           <div className="font-medium text-sm">{formatZAR(rawAmount)}</div>
@@ -712,6 +745,19 @@ export function OutboundSubscriptionsTab({
                   onChange={(e) => setNextDueDate(e.target.value)}
                 />
               </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-lg border p-3 bg-muted/30">
+              <div className="space-y-0.5">
+                <Label htmlFor="outbound-auto-post" className="text-sm font-medium">
+                  Auto-post on due date
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Automatically record the expense and post the journal entry when the due date
+                  arrives.
+                </p>
+              </div>
+              <Switch id="outbound-auto-post" checked={autoPost} onCheckedChange={setAutoPost} />
             </div>
           </div>
 
