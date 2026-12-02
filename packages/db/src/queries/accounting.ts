@@ -1745,8 +1745,33 @@ export async function ensureOpenPeriod(period: string, tx?: any) {
   return created;
 }
 
+export type PeriodRecord = {
+  status: 'open' | 'closed' | 'locked';
+  closedAt: Date | null;
+  lockedAt: Date | null;
+};
+
+/**
+ * Returns the accounting period record (status, closedAt, lockedAt) or null if none exists.
+ */
+export async function getPeriodRecord(period: string, tx?: any): Promise<PeriodRecord | null> {
+  const client = tx || db;
+  const [row] = await client
+    .select({
+      status: accountingPeriods.status,
+      closedAt: accountingPeriods.closedAt,
+      lockedAt: accountingPeriods.lockedAt,
+    })
+    .from(accountingPeriods)
+    .where(eq(accountingPeriods.period, period))
+    .limit(1);
+
+  return row ?? null;
+}
+
 /**
  * Closes a period (prevents new journal entries).
+ * Never downgrades an already-locked period back to 'closed'.
  */
 export async function closePeriod(period: string, closedBy: string, tx?: any) {
   const client = tx || db;
@@ -1759,14 +1784,22 @@ export async function closePeriod(period: string, closedBy: string, tx?: any) {
       closedBy,
       updatedAt: new Date(),
     })
-    .where(eq(accountingPeriods.period, period));
+    .where(and(eq(accountingPeriods.period, period), sql`${accountingPeriods.status} != 'locked'`));
 }
 
 /**
  * Locks a period permanently (cannot be reopened).
+ * Requires the period to be 'closed' first; idempotent if already 'locked'.
  */
 export async function lockPeriod(period: string, lockedBy: string, tx?: any) {
   const client = tx || db;
+  const existing = await ensureOpenPeriod(period, client);
+  if (existing.status === 'locked') {
+    return;
+  }
+  if (existing.status !== 'closed') {
+    throw new Error(`Accounting period ${period} must be closed before it can be locked.`);
+  }
   await client
     .update(accountingPeriods)
     .set({
@@ -1775,7 +1808,7 @@ export async function lockPeriod(period: string, lockedBy: string, tx?: any) {
       lockedBy,
       updatedAt: new Date(),
     })
-    .where(eq(accountingPeriods.period, period));
+    .where(and(eq(accountingPeriods.period, period), eq(accountingPeriods.status, 'closed')));
 }
 
 /**
@@ -1809,6 +1842,7 @@ export async function reopenPeriod(period: string, tx?: any) {
 export type UnpostedInvoiceReconciliationRow = {
   id: string;
   documentNumber: string;
+  invoiceDate: string;
   status: string;
   total: number;
 };
@@ -1829,19 +1863,25 @@ export async function getUnpostedInvoicesReconciliation(): Promise<
   UnpostedInvoiceReconciliationRow[]
 > {
   const result = await db.execute(sql`
-    SELECT i.id, i.document_number AS "documentNumber", i.status, CAST(i.total AS NUMERIC) AS total
+    SELECT
+      i.id,
+      i.document_number AS "documentNumber",
+      i.invoice_date::text AS "invoiceDate",
+      i.status,
+      CAST(i.total AS NUMERIC) AS total
     FROM invoices i
     LEFT JOIN journal_entries je ON je.source_table = 'invoices' AND je.source_id = i.id
     LEFT JOIN journal_lines jl ON jl.journal_entry_id = je.id
     WHERE i.status IN ('paid', 'written_off', 'issued', 'partially_paid')
       AND i.invoice_date >= ${GL_CUTOVER_DATE}
-    GROUP BY i.id, i.document_number, i.status, i.total
+    GROUP BY i.id, i.document_number, i.invoice_date, i.status, i.total
     HAVING COALESCE(SUM(jl.debit), 0) = 0 AND COALESCE(SUM(jl.credit), 0) = 0
   `);
 
   return (result.rows as any[]).map((r) => ({
     id: String(r.id),
     documentNumber: String(r.documentNumber),
+    invoiceDate: String(r.invoiceDate),
     status: String(r.status),
     total: Number(r.total),
   }));

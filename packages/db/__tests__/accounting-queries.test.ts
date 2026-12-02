@@ -721,3 +721,43 @@ describe('reopenPeriod — locked-period guard', () => {
     await expect(reopenPeriod('2026-03', mockTx)).rejects.toThrow('permanently locked');
   });
 });
+
+describe('lockPeriod — state transition guards', () => {
+  it('throws when attempting to lock an open period (must be closed first)', async () => {
+    const { lockPeriod } = await import('../src/queries/accounting');
+    const mockUpdate = vi.fn();
+    const mockTx = {
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn().mockResolvedValue([{ period: '2026-05', status: 'open' }]),
+          })),
+        })),
+      })),
+      update: mockUpdate,
+    };
+
+    await expect(lockPeriod('2026-05', 'admin-1', mockTx)).rejects.toThrow(
+      'must be closed before it can be locked',
+    );
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('returns cleanly without issuing an update when period is already locked', async () => {
+    const { lockPeriod } = await import('../src/queries/accounting');
+    const mockUpdate = vi.fn();
+    const mockTx = {
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn().mockResolvedValue([{ period: '2026-04', status: 'locked' }]),
+          })),
+        })),
+      })),
+      update: mockUpdate,
+    };
+
+    await expect(lockPeriod('2026-04', 'admin-1', mockTx)).resolves.toBeUndefined();
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+});
