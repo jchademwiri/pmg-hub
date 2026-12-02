@@ -7,10 +7,12 @@ import {
   journalEntries,
   journalLines,
   type BankReconciliation,
+  type BankReconciliationAllocationLine,
 } from '../schema';
 import { getTrialBalance } from './accounting';
 
 export type BankAccountCode = '1010' | '1020' | '1030';
+export type { BankReconciliationAllocationLine };
 
 export type BankMovementRow = {
   id: string;
@@ -182,6 +184,7 @@ export async function upsertBankReconciliation(data: {
   variance: number;
   adjustmentJournalId?: string | null;
   status: 'reconciled' | 'variance';
+  draftAllocations?: BankReconciliationAllocationLine[];
   notes?: string | null;
   reconciledBy?: string | null;
 }): Promise<BankReconciliation> {
@@ -197,6 +200,7 @@ export async function upsertBankReconciliation(data: {
       variance: data.variance.toFixed(2),
       adjustmentJournalId: data.adjustmentJournalId ?? null,
       status: data.status,
+      draftAllocations: data.draftAllocations ?? [],
       notes: data.notes ?? null,
       reconciledBy: data.reconciledBy ?? null,
       reconciledAt: now,
@@ -211,6 +215,7 @@ export async function upsertBankReconciliation(data: {
         variance: data.variance.toFixed(2),
         adjustmentJournalId: data.adjustmentJournalId ?? null,
         status: data.status,
+        draftAllocations: data.draftAllocations ?? [],
         notes: data.notes ?? null,
         reconciledBy: data.reconciledBy ?? null,
         reconciledAt: now,

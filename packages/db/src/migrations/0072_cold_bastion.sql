@@ -1,0 +1,1 @@
+ALTER TABLE "bank_reconciliations" ADD COLUMN "draft_allocations" jsonb DEFAULT '[]'::jsonb NOT NULL;

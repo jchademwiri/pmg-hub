@@ -41,6 +41,7 @@ import {
   paymentAllocations,
   distributionSettings,
   accountingPeriods,
+  bankReconciliations,
   and,
   eq,
   inArray,
@@ -55,6 +56,7 @@ import {
   getTrialBalance,
   upsertBankReconciliation,
   type BankAccountCode,
+  type BankReconciliationAllocationLine,
   type ChartAccount,
 } from '@pmg/db';
 
@@ -1717,6 +1719,240 @@ export async function postBankReconciliationAdjustment(data: {
     sourceModule: 'banking',
     createdBy: data.createdBy,
   });
+}
+
+/**
+ * Atomically posts a split multi-line bank reconciliation allocation and marks
+ * the statement reconciliation record as 'reconciled' with zero variance.
+ *
+ * - Enforces period lock inside the transaction.
+ * - Verifies live GL book balance inside the transaction so allocated cents
+ *   equal (statementBalance - bookBalance) with zero remaining variance.
+ * - Creates matching `expenses` rows ONLY for outflow lines posted to expense
+ *   accounts (5xxx); Balance Sheet lines (1250/3010/3020/10xx) have 0 P&L impact.
+ */
+export async function postBankReconciliationAllocations(data: {
+  accountCode: BankAccountCode;
+  period: string;
+  statementDate: string;
+  statementBalance: number;
+  allocations: BankReconciliationAllocationLine[];
+  notes?: string | null;
+  createdBy?: string;
+  divisionId?: string;
+}): Promise<{
+  error?: string;
+  status?: 'reconciled';
+  postedEntryIds?: string[];
+  entryCount?: number;
+}> {
+  try {
+    const db = getDb();
+    const statementPeriod = data.statementDate.slice(0, 7);
+    const actor = data.createdBy || 'system';
+
+    for (const line of data.allocations) {
+      if (line.accountCode === data.accountCode) {
+        return { error: `Cannot allocate ${data.accountCode} against itself.` };
+      }
+      if (!Number.isFinite(line.amount) || line.amount <= 0) {
+        return { error: 'Each allocation line must have an amount greater than zero.' };
+      }
+      if (!line.description?.trim()) {
+        return { error: 'Each allocation line requires a description.' };
+      }
+    }
+
+    const postedEntryIds = await db.transaction(async (tx) => {
+      // 1. Lock the posting period row inside the transaction
+      const txPeriod = await ensureOpenPeriod(statementPeriod, tx);
+      const [lockedPeriod] = await tx
+        .select({ status: accountingPeriods.status })
+        .from(accountingPeriods)
+        .where(eq(accountingPeriods.period, statementPeriod))
+        .for('update');
+      const effectiveStatus = lockedPeriod?.status ?? txPeriod.status;
+      if (effectiveStatus !== 'open') {
+        throw new Error(
+          `Accounting period ${statementPeriod} is ${effectiveStatus} and cannot be posted to.`,
+        );
+      }
+
+      // 2. Compute live GL book balance for this bank account as of statementDate
+      const [bookRow] = await tx
+        .select({
+          balance: sql<string>`COALESCE(SUM(COALESCE(${journalLines.debit}::numeric, 0) - COALESCE(${journalLines.credit}::numeric, 0)), 0)`,
+        })
+        .from(journalLines)
+        .innerJoin(journalEntries, eq(journalLines.journalEntryId, journalEntries.id))
+        .innerJoin(chartAccounts, eq(journalLines.accountId, chartAccounts.id))
+        .where(
+          and(
+            eq(chartAccounts.code, data.accountCode),
+            eq(journalEntries.status, 'posted'),
+            sql`${journalEntries.entryDate} <= ${data.statementDate}`,
+          ),
+        );
+      const bookBalance = Number(bookRow?.balance ?? 0);
+
+      // 3. Verify integer-cent parity before posting anything
+      const rawVarianceCents = Math.round((data.statementBalance - bookBalance) * 100);
+      const allocatedDeltaCents = data.allocations.reduce(
+        (sum, line) => sum + (line.direction === 'inflow' ? 1 : -1) * Math.round(line.amount * 100),
+        0,
+      );
+      const remainingCents = rawVarianceCents - allocatedDeltaCents;
+      if (Math.abs(remainingCents) >= 1) {
+        throw new Error(
+          `Remaining variance of R ${(Math.abs(remainingCents) / 100).toFixed(2)} is still unallocated. Allocate the full variance or save as draft to finish later.`,
+        );
+      }
+
+      const codesNeeded = [
+        data.accountCode,
+        ...Array.from(new Set(data.allocations.map((line) => line.accountCode))),
+      ];
+      const accountMap = await getAccountsByCode(codesNeeded, tx);
+      const bankAccount = accountMap.get(data.accountCode);
+      if (!bankAccount) {
+        throw new Error(`Bank chart account (${data.accountCode}) not found.`);
+      }
+
+      const resolvedDivisionId =
+        data.allocations.length > 0
+          ? await resolveCorporateDivisionId(tx as any, data.divisionId)
+          : undefined;
+      if (data.allocations.length > 0 && !resolvedDivisionId) {
+        throw new Error('No division found to post reconciliation journal entries.');
+      }
+
+      const entryIds: string[] = [];
+      const now = new Date();
+
+      for (const line of data.allocations) {
+        const lineCents = Math.round(line.amount * 100);
+        if (lineCents <= 0) continue;
+        const absAmount = lineCents / 100;
+
+        const contraAccount = accountMap.get(line.accountCode);
+        if (!contraAccount) {
+          throw new Error(`Allocation chart account (${line.accountCode}) not found.`);
+        }
+        if (contraAccount.isActive === false || contraAccount.isPostingAccount === false) {
+          throw new Error(
+            `Chart account ${line.accountCode} (${contraAccount.name}) is inactive or not a posting account.`,
+          );
+        }
+
+        const isInflow = line.direction === 'inflow';
+        const debitAccount = isInflow ? bankAccount : contraAccount;
+        const creditAccount = isInflow ? contraAccount : bankAccount;
+        const desc = line.description.trim();
+
+        let expenseId: string | undefined;
+        if (!isInflow && contraAccount.type === 'expense') {
+          expenseId = randomUUID();
+          await tx.insert(expenses).values({
+            id: expenseId,
+            date: data.statementDate,
+            divisionId: resolvedDivisionId!,
+            category: line.expenseCategory?.trim() || contraAccount.name,
+            description: desc,
+            amount: absAmount.toFixed(2),
+          });
+        }
+
+        const entryId = randomUUID();
+        const entryNumber = await getNextJournalEntryNumber(tx, data.statementDate);
+
+        await tx.insert(journalEntries).values({
+          id: entryId,
+          entryNumber,
+          entryDate: data.statementDate,
+          period: statementPeriod,
+          divisionId: resolvedDivisionId!,
+          description: desc,
+          status: 'posted',
+          sourceModule: expenseId ? 'expense' : 'banking',
+          sourceTable: expenseId ? 'expenses' : null,
+          sourceId: expenseId ?? null,
+          sourceDocumentNumber: entryNumber,
+          postedAt: now,
+          postedBy: actor,
+          createdBy: actor,
+        });
+
+        await tx.insert(journalLines).values([
+          {
+            id: randomUUID(),
+            journalEntryId: entryId,
+            accountId: debitAccount.id,
+            debit: absAmount.toFixed(2),
+            credit: null,
+            description: `Bank reconciliation (${debitAccount.code}) — ${desc}`,
+          },
+          {
+            id: randomUUID(),
+            journalEntryId: entryId,
+            accountId: creditAccount.id,
+            debit: null,
+            credit: absAmount.toFixed(2),
+            description: `Bank reconciliation (${creditAccount.code}) — ${desc}`,
+          },
+        ]);
+
+        entryIds.push(entryId);
+      }
+
+      // 4. Mark reconciliation as finalized (zero variance, clear saved draft lines)
+      await tx
+        .insert(bankReconciliations)
+        .values({
+          period: data.period,
+          accountCode: data.accountCode,
+          statementDate: data.statementDate,
+          statementBalance: data.statementBalance.toFixed(2),
+          bookBalance: data.statementBalance.toFixed(2),
+          variance: '0.00',
+          adjustmentJournalId: entryIds[0] ?? null,
+          status: 'reconciled',
+          draftAllocations: [],
+          notes: data.notes?.trim() || null,
+          reconciledBy: actor,
+          reconciledAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [bankReconciliations.period, bankReconciliations.accountCode],
+          set: {
+            statementDate: data.statementDate,
+            statementBalance: data.statementBalance.toFixed(2),
+            bookBalance: data.statementBalance.toFixed(2),
+            variance: '0.00',
+            adjustmentJournalId: entryIds[0] ?? null,
+            status: 'reconciled',
+            draftAllocations: [],
+            notes: data.notes?.trim() || null,
+            reconciledBy: actor,
+            reconciledAt: now,
+            updatedAt: now,
+          },
+        });
+
+      return entryIds;
+    });
+
+    return {
+      status: 'reconciled',
+      postedEntryIds,
+      entryCount: postedEntryIds.length,
+    };
+  } catch (err) {
+    console.error('Failed to finalize split bank reconciliation:', err);
+    return {
+      error: err instanceof Error ? err.message : 'Failed to finalize bank reconciliation.',
+    };
+  }
 }
 
 export type OwnerWithdrawalMode = 'director_loan' | 'loan_repayment' | 'salary_advance';
