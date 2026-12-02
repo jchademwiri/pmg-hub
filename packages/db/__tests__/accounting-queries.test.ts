@@ -760,4 +760,62 @@ describe('lockPeriod — state transition guards', () => {
     await expect(lockPeriod('2026-04', 'admin-1', mockTx)).resolves.toBeUndefined();
     expect(mockUpdate).not.toHaveBeenCalled();
   });
+
+  it('throws if period was reopened before the conditional lock update ran', async () => {
+    const { lockPeriod } = await import('../src/queries/accounting');
+    let selectCall = 0;
+    const mockTx = {
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn().mockImplementation(async () => {
+              selectCall += 1;
+              return selectCall === 1
+                ? [{ period: '2026-05', status: 'closed' }]
+                : [{ status: 'open' }];
+            }),
+          })),
+        })),
+      })),
+      update: vi.fn(() => ({
+        set: vi.fn(() => ({
+          where: vi.fn(() => ({
+            returning: vi.fn().mockResolvedValue([]),
+          })),
+        })),
+      })),
+    };
+
+    await expect(lockPeriod('2026-05', 'admin-1', mockTx)).rejects.toThrow(
+      'must be closed before it can be locked',
+    );
+  });
+
+  it('remains idempotent if a concurrent lock commits before the conditional update runs', async () => {
+    const { lockPeriod } = await import('../src/queries/accounting');
+    let selectCall = 0;
+    const mockTx = {
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn().mockImplementation(async () => {
+              selectCall += 1;
+              return selectCall === 1
+                ? [{ period: '2026-05', status: 'closed' }]
+                : [{ status: 'locked' }];
+            }),
+          })),
+        })),
+      })),
+      update: vi.fn(() => ({
+        set: vi.fn(() => ({
+          where: vi.fn(() => ({
+            returning: vi.fn().mockResolvedValue([]),
+          })),
+        })),
+      })),
+    };
+
+    await expect(lockPeriod('2026-05', 'admin-1', mockTx)).resolves.toBeUndefined();
+  });
 });

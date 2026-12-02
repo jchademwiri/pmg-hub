@@ -40,6 +40,7 @@ import {
   dividendPayouts,
   paymentAllocations,
   distributionSettings,
+  accountingPeriods,
   and,
   eq,
   inArray,
@@ -1187,10 +1188,16 @@ async function postExpenseRowsToPeriod(params: {
   const now = new Date();
 
   await db.transaction(async (tx) => {
-    // Re-verify period status inside the transaction to prevent race with period close/lock
+    // Re-verify and lock period row inside the transaction to serialize with period close/lock
     const txPeriod = await ensureOpenPeriod(targetPeriod, tx);
-    if (txPeriod.status !== 'open') {
-      throw new Error(`Accounting period ${targetPeriod} is ${txPeriod.status}.`);
+    const [lockedPeriod] = await tx
+      .select({ status: accountingPeriods.status })
+      .from(accountingPeriods)
+      .where(eq(accountingPeriods.period, targetPeriod))
+      .for('update');
+    const effectiveStatus = lockedPeriod?.status ?? txPeriod.status;
+    if (effectiveStatus !== 'open') {
+      throw new Error(`Accounting period ${targetPeriod} is ${effectiveStatus}.`);
     }
 
     for (const exp of rows) {

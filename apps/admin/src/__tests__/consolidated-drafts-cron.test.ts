@@ -107,10 +107,19 @@ const { state, mockDb, mockEmailClient, mockGetNextDocumentNumber } = vi.hoisted
   const makeTx = () => {
     const tx = {
       select: vi.fn(() => {
+        let tableName = '';
         let targetIds: string[] = [];
+        let clientIdFilter = '';
         const chain: any = {
-          from: vi.fn().mockReturnThis(),
+          from: vi.fn((tbl: any) => {
+            tableName = String(tbl);
+            return chain;
+          }),
           where: vi.fn((cond: any) => {
+            if (tableName === 'clients_table') {
+              clientIdFilter = cond?.args?.[1] ?? '';
+              return chain;
+            }
             const firstArg = cond?.args?.[0];
             if (firstArg?.op === 'inArray') {
               targetIds = firstArg.args.slice(1);
@@ -118,6 +127,10 @@ const { state, mockDb, mockEmailClient, mockGetNextDocumentNumber } = vi.hoisted
             return chain;
           }),
           for: vi.fn(async () => {
+            if (tableName === 'clients_table') {
+              const client = state.clients.find((c) => c.id === clientIdFilter);
+              return client ? [client] : [];
+            }
             if (state.simulateConcurrentLockEmpty) return [];
             return state.projects.filter(
               (p) =>
@@ -450,12 +463,13 @@ describe('Month-End Consolidated Draft Invoice Generator Cron', () => {
     );
     expect(state.projects.find((p) => p.id === 'proj-per-job')?.invoiceId).toBeNull();
 
-    // Summary email sent to PRIMARY_DIGEST_EMAIL and logged idempotently
+    // Summary email sent to PRIMARY_DIGEST_EMAIL with plain-text fallback and logged idempotently
     expect(mockEmailClient).toHaveBeenCalledTimes(1);
     expect(mockEmailClient).toHaveBeenCalledWith(
       expect.objectContaining({
         to: 'info@playhousemedia.co.za',
         idempotencyKey: 'consolidated-drafts/2026-11',
+        text: expect.stringContaining('TES-INV-2026-001'),
       }),
     );
     expect(state.emailAuditLog).toHaveLength(1);
@@ -512,5 +526,50 @@ describe('Month-End Consolidated Draft Invoice Generator Cron', () => {
     expect(body.success).toBe(true);
     expect(body.skipped).toBe(false);
     expect(body.generatedCount).toBe(1);
+  });
+
+  it('uses exact integer rounding for fractional quantity/price (0.50 * 0.29 = 0.15) and preserves drafts on audit failure', async () => {
+    state.projects = [
+      {
+        id: 'proj-frac',
+        clientId: 'client-consol',
+        divisionId: 'div-tes',
+        projectReference: 'TES-2026-999',
+        description: 'Fractional unit test',
+        closingDate: '2026-11-28',
+        actualCompletionDate: '2026-11-28',
+        submissionDate: null,
+        billableQuantity: '0.50',
+        billableAmount: '0.29',
+        billingStatus: 'ready_to_bill',
+        billingPeriod: '2026-11',
+        invoiceId: null,
+        createdAt: new Date('2026-11-28'),
+      },
+    ];
+
+    // Simulate emailAuditLog insert throwing after invoice already committed
+    const origInsert = mockDb.insert;
+    mockDb.insert = vi.fn((table: any) => {
+      if (String(table) === 'email_audit_log_table') {
+        return {
+          values: vi.fn(() => ({
+            onConflictDoNothing: vi.fn(async () => {
+              throw new Error('audit DB timeout');
+            }),
+          })),
+        };
+      }
+      return origInsert(table);
+    });
+
+    const res = await generateConsolidatedDraftInvoices({ asOfDate: '2026-11-30' });
+    mockDb.insert = origInsert;
+
+    expect(res.generatedCount).toBe(1);
+    expect(res.drafts[0]?.total).toBe('0.15');
+    expect(state.lineItems[0]?.lineTotal).toBe('0.15');
+    expect(res.success).toBe(false);
+    expect(res.errors[0]).toContain('audit DB timeout');
   });
 });

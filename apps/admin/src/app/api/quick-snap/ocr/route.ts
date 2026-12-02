@@ -8,6 +8,18 @@ const ALLOWED_OCR_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as cons
 const MAX_OCR_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 const GEMINI_VISION_MODELS = ['gemini-2.5-flash', 'gemini-flash-latest'] as const;
 
+function isValidIsoCalendarDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  return (
+    utc.getUTCFullYear() === year && utc.getUTCMonth() === month - 1 && utc.getUTCDate() === day
+  );
+}
+
 const ReceiptOcrSchema = z.object({
   amount: z
     .union([z.number(), z.string(), z.null()])
@@ -24,7 +36,7 @@ const ReceiptOcrSchema = z.object({
     .transform((val) => {
       if (!val) return null;
       const trimmed = val.trim();
-      return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : null;
+      return isValidIsoCalendarDate(trimmed) ? trimmed : null;
     }),
   vendor: z
     .string()

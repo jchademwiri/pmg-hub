@@ -97,6 +97,19 @@ export async function autoPostRecurringExpenses(
           .limit(1);
 
         if (existing) {
+          const nextDate = advanceNextRunDate(
+            postDate,
+            locked.billingCycleDay,
+            (locked.frequency as RecurringFrequency) || 'monthly',
+          );
+          await tx
+            .update(recurringExpenses)
+            .set({
+              lastPaidDate: postDate,
+              nextDueDate: nextDate,
+              updatedAt: new Date(),
+            })
+            .where(eq(recurringExpenses.id, locked.id));
           return { status: 'skipped' as const };
         }
 

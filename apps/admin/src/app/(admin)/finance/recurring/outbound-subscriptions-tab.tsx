@@ -271,6 +271,7 @@ export function OutboundSubscriptionsTab({
       const res = await markRecurringExpenseAsPaid(payTarget.id, {
         paymentDate: payDate,
         actualAmount,
+        expectedDueDate: payTarget.nextDueDate,
       });
       if (res.error) {
         onNotify({ type: 'error', text: res.error });

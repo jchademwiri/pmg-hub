@@ -431,7 +431,10 @@ describe('Cron 2: Recurring Outbound Expenses Auto-Poster & Toggle', () => {
     expect(state.txSelectForUpdateCalls).toBe(1);
     expect(state.txInsertValues).toHaveLength(0);
     expect(mockPostExpenseJournalEntry).not.toHaveBeenCalled();
-    expect(state.txUpdateSets).toHaveLength(0);
+    expect(state.txUpdateSets[0]).toMatchObject({
+      lastPaidDate: '2026-11-15',
+      nextDueDate: '2026-12-15',
+    });
   });
 
   it('inserts expense, posts GL entry, and advances nextDueDate + lastPaidDate atomically', async () => {
@@ -494,6 +497,7 @@ describe('Cron 2: Recurring Outbound Expenses Auto-Poster & Toggle', () => {
     expect(state.updateSets).toHaveLength(0);
 
     mockRequireRole.mockReturnValueOnce(true);
+    state.selectQueue.push([{ nextDueDate: '2026-11-15' }]);
     const allowed = await setRecurringExpenseAutoPost('sub-1', true);
     expect(allowed.error).toBeUndefined();
     expect(state.updateSets[0]).toMatchObject({ autoPost: true });
@@ -587,7 +591,15 @@ describe('Cron 3: Month-End Consolidated Draft Invoice Generator', () => {
     // 4. Email audit log idempotency check (none yet)
     state.selectQueue.push([]);
 
-    // Inside transaction: FOR UPDATE lock returns both projects
+    // Inside transaction: FOR UPDATE client lock, then FOR UPDATE projects lock
+    state.txSelectQueue.push([
+      {
+        id: 'client-1',
+        isActive: true,
+        billingMode: 'monthly_consolidated',
+        divisionId: 'div-tes',
+      },
+    ]);
     state.txSelectQueue.push([
       {
         id: 'proj-1',
@@ -640,7 +652,7 @@ describe('Cron 3: Month-End Consolidated Draft Invoice Generator', () => {
       },
     ]);
 
-    expect(state.txSelectForUpdateCalls).toBe(1);
+    expect(state.txSelectForUpdateCalls).toBe(2);
     // Invoice inserted as draft
     expect(state.txInsertValues[0]).toMatchObject({
       divisionId: 'div-tes',
@@ -695,7 +707,15 @@ describe('Cron 3: Month-End Consolidated Draft Invoice Generator', () => {
     ]);
     state.selectQueue.push([{ id: 'admin-user-1' }]);
     state.selectQueue.push([]);
-    // FOR UPDATE returns empty because another worker already claimed & invoiced proj-1
+    // FOR UPDATE client lock succeeds, then FOR UPDATE projects returns empty because another worker already claimed & invoiced proj-1
+    state.txSelectQueue.push([
+      {
+        id: 'client-1',
+        isActive: true,
+        billingMode: 'monthly_consolidated',
+        divisionId: 'div-tes',
+      },
+    ]);
     state.txSelectQueue.push([]);
 
     const res = await generateConsolidatedDraftInvoices({ asOfDate: '2026-11-30' });

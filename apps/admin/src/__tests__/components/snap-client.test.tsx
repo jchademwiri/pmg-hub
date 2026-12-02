@@ -134,4 +134,72 @@ describe('SnapClient OCR auto-fill', () => {
     expect(screen.queryByText('Scanning receipt...')).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('clears OCR-populated fields when replacing receipt while preserving manual edits, and resets OCR date after save', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: {
+          amount: 145.75,
+          date: '2026-11-20',
+          vendor: 'PostNet',
+          category: 'Printing',
+          description: 'Binding',
+        },
+      }),
+    }) as unknown as typeof fetch;
+
+    const { container } = render(<SnapClient {...baseProps} />);
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const img1 = new File([new Uint8Array(64)], 'r1.jpg', { type: 'image/jpeg' });
+    fireEvent.change(fileInput, { target: { files: [img1] } });
+
+    await waitFor(() => {
+      expect((screen.getByLabelText(/amount/i) as HTMLInputElement).value).toBe('145.75');
+    });
+    expect((screen.getByLabelText(/date/i) as HTMLInputElement).value).toBe('2026-11-20');
+
+    // Manually edit description so it stays preserved when replacing receipt with PDF
+    const descInput = screen.getByLabelText(/vendor \/ quick note/i) as HTMLInputElement;
+    fireEvent.change(descInput, { target: { value: 'Manual note' } });
+
+    const pdf = new File([new Uint8Array(64)], 'r2.pdf', { type: 'application/pdf' });
+    fireEvent.change(fileInput, { target: { files: [pdf] } });
+
+    expect((screen.getByLabelText(/amount/i) as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText(/date/i) as HTMLInputElement).value).toBe('2026-11-28');
+    expect(descInput.value).toBe('Manual note');
+
+    // Re-run OCR on another image, then submit and verify date resets to todayStr
+    (globalThis.fetch as any)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          data: {
+            amount: 80,
+            date: '2026-11-19',
+            vendor: 'Engen',
+            category: 'Transport',
+            description: 'Fuel',
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true }),
+      });
+
+    const img2 = new File([new Uint8Array(64)], 'r3.jpg', { type: 'image/jpeg' });
+    fireEvent.change(fileInput, { target: { files: [img2] } });
+
+    await waitFor(() => {
+      expect((screen.getByLabelText(/date/i) as HTMLInputElement).value).toBe('2026-11-19');
+    });
+
+    fireEvent.submit(screen.getByRole('button', { name: /save receipt/i }).closest('form')!);
+    await waitFor(() => {
+      expect((screen.getByLabelText(/date/i) as HTMLInputElement).value).toBe('2026-11-28');
+    });
+  });
 });

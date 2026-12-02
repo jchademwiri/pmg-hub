@@ -837,6 +837,27 @@ export async function setRecurringExpenseAutoPost(
 
   try {
     const db = getDb();
+    if (autoPost) {
+      const [sub] = await db
+        .select({
+          nextDueDate: sql<string>`${recurringExpenses.nextDueDate}::text`,
+        })
+        .from(recurringExpenses)
+        .where(eq(recurringExpenses.id, id))
+        .limit(1);
+
+      if (!sub) {
+        return { error: 'Subscription not found.' };
+      }
+
+      if (await isPeriodClosed(String(sub.nextDueDate).slice(0, 10))) {
+        return {
+          error:
+            'Cannot enable auto-post while the next due date falls in a closed accounting period. Reschedule the next due date to an open period first.',
+        };
+      }
+    }
+
     await db
       .update(recurringExpenses)
       .set({ autoPost, updatedAt: new Date() })
@@ -856,7 +877,8 @@ export async function setRecurringExpenseAutoPost(
  */
 export async function markRecurringExpenseAsPaid(
   id: string,
-  paymentDateOrOptions?: string | { paymentDate?: string; actualAmount?: number },
+  paymentDateOrOptions?:
+    string | { paymentDate?: string; actualAmount?: number; expectedDueDate?: string },
 ): Promise<{ error?: string; expenseId?: string }> {
   const session = await getSessionOrRedirect();
   if (!hasSessionRole(session, 'admin')) {
@@ -876,27 +898,58 @@ export async function markRecurringExpenseAsPaid(
       return { error: getMinDateErrorMessage(minDate) };
     }
 
-    const [subscription] = await db
-      .select()
-      .from(recurringExpenses)
-      .where(eq(recurringExpenses.id, id))
-      .limit(1);
-
-    if (!subscription) return { error: 'Subscription not found.' };
-
-    const amountNum =
-      opts.actualAmount != null && Number.isFinite(opts.actualAmount)
-        ? opts.actualAmount
-        : parseFloat(subscription.amount);
-    if (!Number.isFinite(amountNum) || amountNum <= 0) {
-      return { error: 'Payment amount must be greater than 0.' };
-    }
-    const amountStr = amountNum.toFixed(2);
-    const expenseDescription = subscription.notes?.trim()
-      ? `${subscription.vendorName.trim()} — ${subscription.notes.trim()}`
-      : subscription.vendorName.trim();
-
     const createdExpenseId = await db.transaction(async (tx) => {
+      const [subscription] = await tx
+        .select()
+        .from(recurringExpenses)
+        .where(eq(recurringExpenses.id, id))
+        .for('update');
+
+      if (!subscription) {
+        throw new Error('Subscription not found.');
+      }
+
+      const currentDueDate = String(subscription.nextDueDate).slice(0, 10);
+      if (opts.expectedDueDate) {
+        const expectedDue = String(opts.expectedDueDate).slice(0, 10);
+        if (currentDueDate !== expectedDue) {
+          throw new Error(
+            'This subscription occurrence has already been processed or rescheduled. Please refresh and try again.',
+          );
+        }
+      }
+
+      const marker = `[Auto: ${subscription.id}]`;
+      const [existingAuto] = await tx
+        .select({ id: expenses.id })
+        .from(expenses)
+        .where(
+          and(
+            eq(expenses.divisionId, subscription.divisionId),
+            sql`${expenses.date} = ${currentDueDate}::date`,
+            sql`${expenses.description} LIKE ${`%${marker}%`}`,
+          ),
+        )
+        .limit(1);
+
+      if (existingAuto) {
+        throw new Error(
+          'This subscription occurrence was already auto-posted. Please refresh to view the updated schedule.',
+        );
+      }
+
+      const amountNum =
+        opts.actualAmount != null && Number.isFinite(opts.actualAmount)
+          ? opts.actualAmount
+          : parseFloat(subscription.amount);
+      if (!Number.isFinite(amountNum) || amountNum <= 0) {
+        throw new Error('Payment amount must be greater than 0.');
+      }
+      const amountStr = amountNum.toFixed(2);
+      const expenseDescription = subscription.notes?.trim()
+        ? `${subscription.vendorName.trim()} — ${subscription.notes.trim()}`
+        : subscription.vendorName.trim();
+
       // 1. Insert official expense
       const [exp] = await tx
         .insert(expenses)

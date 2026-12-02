@@ -1444,7 +1444,9 @@ export async function getClientPerformance(
   const allClients = await db.select().from(clients).where(eq(clients.isActive, true));
 
   // Invoiced total per client (excludes written_off, draft, void)
-  const invoiceConditions = [inArray(invoices.status, ['issued', 'partially_paid', 'paid'])];
+  const invoiceConditions = [
+    inArray(invoices.status, ['issued', 'partially_paid', 'paid', 'overdue']),
+  ];
   if (effectiveStart) invoiceConditions.push(sql`${invoices.invoiceDate} >= ${effectiveStart}`);
   if (effectiveEnd) invoiceConditions.push(sql`${invoices.invoiceDate} <= ${effectiveEnd}`);
 
@@ -1486,7 +1488,7 @@ export async function getClientPerformance(
   // an invoice is already fully paid in cash doesn't reduce what the client
   // currently owes on OTHER open invoices; including it would understate
   // (or, summed with enough of them, even zero out) real outstanding AR.
-  const creditConditions = [inArray(invoices.status, ['issued', 'partially_paid'])];
+  const creditConditions = [inArray(invoices.status, ['issued', 'partially_paid', 'overdue'])];
   if (effectiveStart)
     creditConditions.push(sql`${creditApplications.appliedAt} >= ${effectiveStart}::timestamp`);
   if (effectiveEnd)
@@ -1800,7 +1802,7 @@ export async function lockPeriod(period: string, lockedBy: string, tx?: any) {
   if (existing.status !== 'closed') {
     throw new Error(`Accounting period ${period} must be closed before it can be locked.`);
   }
-  await client
+  const updated = await client
     .update(accountingPeriods)
     .set({
       status: 'locked',
@@ -1808,7 +1810,20 @@ export async function lockPeriod(period: string, lockedBy: string, tx?: any) {
       lockedBy,
       updatedAt: new Date(),
     })
-    .where(and(eq(accountingPeriods.period, period), eq(accountingPeriods.status, 'closed')));
+    .where(and(eq(accountingPeriods.period, period), eq(accountingPeriods.status, 'closed')))
+    .returning({ id: accountingPeriods.id });
+
+  if (updated.length === 0) {
+    const [latest] = await client
+      .select({ status: accountingPeriods.status })
+      .from(accountingPeriods)
+      .where(eq(accountingPeriods.period, period))
+      .limit(1);
+    if (latest?.status === 'locked') {
+      return;
+    }
+    throw new Error(`Accounting period ${period} must be closed before it can be locked.`);
+  }
 }
 
 /**
@@ -1856,7 +1871,7 @@ export type UnpostedInvoiceReconciliationRow = {
 export const GL_CUTOVER_DATE = '2026-03-01';
 
 /**
- * Sweeps for active invoices (issued, partially_paid, paid, written_off)
+ * Sweeps for active invoices (issued, partially_paid, overdue, paid, written_off)
  * that have 0 debits/credits posted in the general ledger.
  */
 export async function getUnpostedInvoicesReconciliation(): Promise<
@@ -1872,7 +1887,7 @@ export async function getUnpostedInvoicesReconciliation(): Promise<
     FROM invoices i
     LEFT JOIN journal_entries je ON je.source_table = 'invoices' AND je.source_id = i.id
     LEFT JOIN journal_lines jl ON jl.journal_entry_id = je.id
-    WHERE i.status IN ('paid', 'written_off', 'issued', 'partially_paid')
+    WHERE i.status IN ('paid', 'written_off', 'issued', 'partially_paid', 'overdue')
       AND i.invoice_date >= ${GL_CUTOVER_DATE}
     GROUP BY i.id, i.document_number, i.invoice_date, i.status, i.total
     HAVING COALESCE(SUM(jl.debit), 0) = 0 AND COALESCE(SUM(jl.credit), 0) = 0

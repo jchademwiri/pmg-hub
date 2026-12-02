@@ -37,6 +37,7 @@ const {
         from: () => chain,
         innerJoin: () => chain,
         where: () => chain,
+        for: () => Promise.resolve(rows),
         limit: () => Promise.resolve(rows),
         then: (resolve: (v: unknown) => void) => resolve(rows),
       };
@@ -86,6 +87,10 @@ vi.mock('@pmg/db', () => ({
   dividendPayouts: {},
   paymentAllocations: {},
   distributionSettings: {},
+  accountingPeriods: {
+    period: 'accounting_periods.period',
+    status: 'accounting_periods.status',
+  },
   divisions: mockDivisions,
   and: vi.fn((...args: unknown[]) => args),
   eq: vi.fn((...args: unknown[]) => args),
@@ -211,9 +216,10 @@ describe('Expense GL mapping & catch-up posting', () => {
     ]);
     mockGetCurrentOpenPeriod.mockResolvedValue({ period: '2026-11', status: 'open' });
 
-    // Queue: bank account, exp 1 existingPosted=[], exp 1 explicit FK, exp 2 existingPosted=[], exp 2 unmapped -> fallback 5070
+    // Queue: bank account, accountingPeriods lock, exp 1 existingPosted=[], exp 1 explicit FK, exp 2 existingPosted=[], exp 2 unmapped -> fallback 5070
     state.selectQueue = [
       [{ id: 'acc-1010', code: '1010', name: 'Cheque', isActive: true }],
+      [{ status: 'open' }],
       [],
       [
         {

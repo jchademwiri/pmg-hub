@@ -62,6 +62,7 @@ export function SnapClient({
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const manuallyEditedRef = useRef<Set<EditableField>>(new Set());
+  const ocrPopulatedRef = useRef<Set<EditableField>>(new Set());
   const ocrRequestIdRef = useRef(0);
 
   // PIN unlock state
@@ -113,6 +114,15 @@ export function SnapClient({
 
   const markEdited = (field: EditableField) => {
     manuallyEditedRef.current.add(field);
+    ocrPopulatedRef.current.delete(field);
+  };
+
+  const clearOcrOwnedFields = () => {
+    if (ocrPopulatedRef.current.has('amount')) setAmount('');
+    if (ocrPopulatedRef.current.has('description')) setDescription('');
+    if (ocrPopulatedRef.current.has('category')) setCategory('');
+    if (ocrPopulatedRef.current.has('date')) setDate(todayStr);
+    ocrPopulatedRef.current.clear();
   };
 
   const handleUnlock = async (e: React.FormEvent) => {
@@ -154,12 +164,14 @@ export function SnapClient({
     setReceiptFile(null);
     setIsScanning(false);
     ocrRequestIdRef.current += 1;
+    clearOcrOwnedFields();
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleReceiptChange = (file: File | null) => {
     setReceiptFile(file);
     const requestId = ++ocrRequestIdRef.current;
+    clearOcrOwnedFields();
 
     if (
       !file ||
@@ -209,10 +221,12 @@ export function SnapClient({
 
         if (ocrAmount !== null && ocrAmount > 0 && !manuallyEditedRef.current.has('amount')) {
           setAmount(ocrAmount.toFixed(2));
+          ocrPopulatedRef.current.add('amount');
         }
 
         if (ocrDate && ocrDate <= todayStr && !manuallyEditedRef.current.has('date')) {
           setDate(ocrDate);
+          ocrPopulatedRef.current.add('date');
         }
 
         const nextDescription =
@@ -224,6 +238,7 @@ export function SnapClient({
 
         if (nextDescription && !manuallyEditedRef.current.has('description')) {
           setDescription(nextDescription);
+          ocrPopulatedRef.current.add('description');
         }
 
         if (ocrCategory && !manuallyEditedRef.current.has('category')) {
@@ -232,6 +247,7 @@ export function SnapClient({
             chipCategories.find((c) => c.value.toLowerCase() === ocrCategory.toLowerCase())?.value;
           if (matchedCategory) {
             setCategory(matchedCategory);
+            ocrPopulatedRef.current.add('category');
           }
         }
       })
@@ -292,7 +308,9 @@ export function SnapClient({
       setAmount('');
       setDescription('');
       setCategory('');
+      setDate(todayStr);
       manuallyEditedRef.current.clear();
+      ocrPopulatedRef.current.clear();
       clearReceipt();
     } catch {
       toast.error('Network error while uploading receipt. Please try again.');

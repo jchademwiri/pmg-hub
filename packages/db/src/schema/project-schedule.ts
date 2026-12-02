@@ -103,6 +103,7 @@ export const projectScheduleEntries = pgTable(
     index('project_schedule_closing_date_idx').on(t.closingDate),
     index('project_schedule_client_id_idx').on(t.clientId),
     index('project_schedule_division_id_idx').on(t.divisionId),
+    index('project_schedule_billing_item_id_idx').on(t.billingItemId),
     index('project_schedule_billing_queue_idx').on(t.clientId, t.billingStatus, t.billingPeriod),
     index('project_schedule_invoice_id_idx').on(t.invoiceId),
   ],

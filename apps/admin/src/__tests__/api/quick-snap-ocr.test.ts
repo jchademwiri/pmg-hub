@@ -215,4 +215,46 @@ describe('POST /api/quick-snap/ocr', () => {
     expect(json.error).toBeDefined();
     expect(json.data).toBeUndefined();
   });
+
+  it('rejects impossible calendar dates like 2026-02-30 while preserving valid leap days', async () => {
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY = 'test-gemini-key';
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify({ amount: 50, date: '2026-02-30' }) }],
+              },
+            },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify({ amount: 50, date: '2028-02-29' }) }],
+              },
+            },
+          ],
+        }),
+      }) as unknown as typeof fetch;
+
+    const fd1 = new FormData();
+    fd1.set('receipt', makeImageFile('slip1.jpg', 'image/jpeg', 256));
+    const res1 = await POST(makeFormRequest(fd1));
+    expect(res1.status).toBe(200);
+    expect((await res1.json()).data.date).toBeNull();
+
+    const fd2 = new FormData();
+    fd2.set('receipt', makeImageFile('slip2.jpg', 'image/jpeg', 256));
+    const res2 = await POST(makeFormRequest(fd2));
+    expect(res2.status).toBe(200);
+    expect((await res2.json()).data.date).toBe('2028-02-29');
+  });
 });

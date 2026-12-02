@@ -64,6 +64,35 @@ interface BillableGroup {
   projectIds: string[];
 }
 
+function parseDecimalScale2(value: string | number | null | undefined): number {
+  const str = String(value ?? '').trim();
+  const match = /^(-)?(\d+)(?:\.(\d+))?$/.exec(str);
+  if (!match) return 0;
+  const sign = match[1] ? -1 : 1;
+  const intPart = Number(match[2] ?? '0');
+  const fracRaw = match[3] ?? '';
+  const fracPadded = (fracRaw + '000').slice(0, 3);
+  let scaled = intPart * 100 + Number(fracPadded.slice(0, 2));
+  if (Number(fracPadded[2]) >= 5) {
+    scaled += 1;
+  }
+  return sign * scaled;
+}
+
+function calcLineTotalCents(
+  quantity: string | number | null | undefined,
+  unitPrice: string | number,
+): { quantityStr: string; unitPriceStr: string; lineTotalCents: number } {
+  const rawQtyScaled = parseDecimalScale2(quantity);
+  const qtyScaled = rawQtyScaled > 0 ? rawQtyScaled : 100;
+  const priceCents = parseDecimalScale2(unitPrice);
+  const lineTotalCents = Math.floor((qtyScaled * priceCents + 50) / 100);
+  const qtyNum = qtyScaled / 100;
+  const quantityStr = Number.isInteger(qtyNum) ? String(qtyNum) : qtyNum.toFixed(2);
+  const unitPriceStr = (priceCents / 100).toFixed(2);
+  return { quantityStr, unitPriceStr, lineTotalCents };
+}
+
 /**
  * Generates month-end Draft consolidated invoices (1 per active `monthly_consolidated`
  * client + division) for `ready_to_bill` projects in the current `YYYY-MM` period,
@@ -191,7 +220,26 @@ export async function generateConsolidatedDraftInvoices(
       const dueDate = addDays(todayStr, paymentTermsDays);
 
       const createdDraft = await db.transaction(async (tx) => {
-        const lockedProjects = await tx
+        const [lockedClient] = await tx
+          .select({
+            id: clients.id,
+            isActive: clients.isActive,
+            billingMode: clients.billingMode,
+            divisionId: clients.divisionId,
+          })
+          .from(clients)
+          .where(eq(clients.id, group.clientId))
+          .for('update');
+
+        if (
+          !lockedClient ||
+          !lockedClient.isActive ||
+          lockedClient.billingMode !== 'monthly_consolidated'
+        ) {
+          return null;
+        }
+
+        const rawLockedProjects = await tx
           .select()
           .from(projectScheduleEntries)
           .where(
@@ -207,15 +255,19 @@ export async function generateConsolidatedDraftInvoices(
           )
           .for('update');
 
+        const lockedProjects = rawLockedProjects.filter(
+          (project) => (project.divisionId ?? lockedClient.divisionId) === group.divisionId,
+        );
+
         if (lockedProjects.length === 0) {
           return null;
         }
 
         const preparedLines = lockedProjects.map((project, idx) => {
-          const rawQty = Number(project.billableQuantity ?? 1);
-          const quantity = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 1;
-          const unitPrice = Number(project.billableAmount);
-          const lineTotalCents = Math.round(quantity * unitPrice * 100);
+          const { quantityStr, unitPriceStr, lineTotalCents } = calcLineTotalCents(
+            project.billableQuantity,
+            project.billableAmount ?? '0',
+          );
           const dateLabel =
             project.actualCompletionDate ?? project.submissionDate ?? project.closingDate;
           const descSuffix = project.description?.trim() || 'Project Services';
@@ -225,8 +277,8 @@ export async function generateConsolidatedDraftInvoices(
             sortOrder: idx,
             itemId: project.billingItemId ?? null,
             description: `[${dateLabel}] ${project.projectReference} — ${descSuffix}`,
-            quantity: String(quantity),
-            unitPrice: unitPrice.toFixed(2),
+            quantity: quantityStr,
+            unitPrice: unitPriceStr,
             lineTotalCents,
             lineTotal: (lineTotalCents / 100).toFixed(2),
           };
@@ -325,113 +377,135 @@ export async function generateConsolidatedDraftInvoices(
   let emailSkippedReason: string | undefined;
 
   if (drafts.length > 0) {
-    const idempotencyKey = `consolidated-drafts/${currentPeriod}`;
-    const [existingAudit] = await db
-      .select({ id: emailAuditLog.id })
-      .from(emailAuditLog)
-      .where(
-        and(eq(emailAuditLog.idempotencyKey, idempotencyKey), eq(emailAuditLog.status, 'success')),
-      )
-      .limit(1);
+    try {
+      const idempotencyKey = `consolidated-drafts/${currentPeriod}`;
+      const [existingAudit] = await db
+        .select({ id: emailAuditLog.id })
+        .from(emailAuditLog)
+        .where(
+          and(
+            eq(emailAuditLog.idempotencyKey, idempotencyKey),
+            eq(emailAuditLog.status, 'success'),
+          ),
+        )
+        .limit(1);
 
-    if (existingAudit) {
-      emailSkippedReason = `Summary email for ${currentPeriod} already sent.`;
-    } else {
-      const apiKey = resolveResendApiKey('Playhouse Media Group');
-      const fromEmail = resolveDefaultFromEmail('Playhouse Media Group');
-      const adminBaseUrl =
-        process.env.NEXT_PUBLIC_ADMIN_URL || 'https://admin.playhousemedia.co.za';
-      const subject = `[Consolidated Drafts] ${currentPeriod} — ${drafts.length} Month-End Draft Invoice${drafts.length === 1 ? '' : 's'} Ready for Review`;
-
-      if (!apiKey) {
-        emailSkippedReason = 'Resend API key is not configured.';
+      if (existingAudit) {
+        emailSkippedReason = `Summary email for ${currentPeriod} already sent.`;
       } else {
-        const emailClient = createEmailClient({
-          apiKey,
-          from: `PMG Hub Automation <${fromEmail}>`,
-          adminEmail: PRIMARY_DIGEST_EMAIL,
-        });
+        const apiKey = resolveResendApiKey('Playhouse Media Group');
+        const fromEmail = resolveDefaultFromEmail('Playhouse Media Group');
+        const adminBaseUrl =
+          process.env.NEXT_PUBLIC_ADMIN_URL || 'https://admin.playhousemedia.co.za';
+        const subject = `[Consolidated Drafts] ${currentPeriod} — ${drafts.length} Month-End Draft Invoice${drafts.length === 1 ? '' : 's'} Ready for Review`;
 
-        const totalDraftAmount = drafts.reduce((sum, d) => sum + Number(d.total), 0);
+        if (!apiKey) {
+          emailSkippedReason = 'Resend API key is not configured.';
+        } else {
+          const emailClient = createEmailClient({
+            apiKey,
+            from: `PMG Hub Automation <${fromEmail}>`,
+            adminEmail: PRIMARY_DIGEST_EMAIL,
+          });
 
-        const reactBody = React.createElement(
-          'div',
-          {
-            style: {
-              fontFamily: 'Inter, Arial, sans-serif',
-              maxWidth: '640px',
-              margin: '0 auto',
-              color: '#0f172a',
-              padding: '24px',
-            },
-          },
-          React.createElement(
-            'h2',
-            { style: { margin: '0 0 8px 0', fontSize: '20px' } },
+          const totalDraftAmount = drafts.reduce((sum, d) => sum + Number(d.total), 0);
+
+          const textLines = [
             `Month-End Consolidated Draft Invoices (${currentPeriod})`,
-          ),
-          React.createElement(
-            'p',
-            { style: { margin: '0 0 16px 0', color: '#475569', fontSize: '14px' } },
+            '',
             `Generated ${drafts.length} draft invoice${drafts.length === 1 ? '' : 's'} on ${fmtDate(todayStr)} totaling ${formatZAR(totalDraftAmount)}. Please review each draft (VAT, line items, notes) and issue when ready:`,
-          ),
-          React.createElement(
-            'ul',
-            { style: { paddingLeft: '18px', margin: '0 0 20px 0' } },
-            drafts.map((d) =>
-              React.createElement(
-                'li',
-                { key: d.invoiceId, style: { marginBottom: '10px', fontSize: '14px' } },
-                React.createElement('strong', null, `${d.documentNumber} — ${d.clientName}`),
-                ` (${d.divisionName} · ${d.projectCount} job${d.projectCount === 1 ? '' : 's'} · ${formatZAR(Number(d.total))}) `,
+            '',
+            ...drafts.map(
+              (d) =>
+                `- ${d.documentNumber} — ${d.clientName} (${d.divisionName} · ${d.projectCount} job${d.projectCount === 1 ? '' : 's'} · ${formatZAR(Number(d.total))}): ${adminBaseUrl}/billing/invoices/${d.invoiceId}`,
+            ),
+          ];
+          const textBody = textLines.join('\n');
+
+          const reactBody = React.createElement(
+            'div',
+            {
+              style: {
+                fontFamily: 'Inter, Arial, sans-serif',
+                maxWidth: '640px',
+                margin: '0 auto',
+                color: '#0f172a',
+                padding: '24px',
+              },
+            },
+            React.createElement(
+              'h2',
+              { style: { margin: '0 0 8px 0', fontSize: '20px' } },
+              `Month-End Consolidated Draft Invoices (${currentPeriod})`,
+            ),
+            React.createElement(
+              'p',
+              { style: { margin: '0 0 16px 0', color: '#475569', fontSize: '14px' } },
+              `Generated ${drafts.length} draft invoice${drafts.length === 1 ? '' : 's'} on ${fmtDate(todayStr)} totaling ${formatZAR(totalDraftAmount)}. Please review each draft (VAT, line items, notes) and issue when ready:`,
+            ),
+            React.createElement(
+              'ul',
+              { style: { paddingLeft: '18px', margin: '0 0 20px 0' } },
+              drafts.map((d) =>
                 React.createElement(
-                  'a',
-                  {
-                    href: `${adminBaseUrl}/billing/invoices/${d.invoiceId}`,
-                    style: { color: '#1d4ed8', fontWeight: 600 },
-                  },
-                  'Review & Issue →',
+                  'li',
+                  { key: d.invoiceId, style: { marginBottom: '10px', fontSize: '14px' } },
+                  React.createElement('strong', null, `${d.documentNumber} — ${d.clientName}`),
+                  ` (${d.divisionName} · ${d.projectCount} job${d.projectCount === 1 ? '' : 's'} · ${formatZAR(Number(d.total))}) `,
+                  React.createElement(
+                    'a',
+                    {
+                      href: `${adminBaseUrl}/billing/invoices/${d.invoiceId}`,
+                      style: { color: '#1d4ed8', fontWeight: 600 },
+                    },
+                    'Review & Issue →',
+                  ),
                 ),
               ),
             ),
-          ),
-        );
+          );
 
-        const { data, error } = await emailClient({
-          to: PRIMARY_DIGEST_EMAIL,
-          subject,
-          react: reactBody,
-          idempotencyKey,
-        });
+          const { data, error } = await emailClient({
+            to: PRIMARY_DIGEST_EMAIL,
+            subject,
+            react: reactBody,
+            text: textBody,
+            idempotencyKey,
+          });
 
-        if (error) {
-          errors.push(`Summary email failed: ${error.message}`);
-        } else {
-          emailSent = true;
-        }
+          if (error) {
+            errors.push(`Summary email failed: ${error.message}`);
+          } else {
+            emailSent = true;
+          }
 
-        if (adminUser?.id) {
-          await db
-            .insert(emailAuditLog)
-            .values({
-              resendEmailId: data?.id ?? null,
-              emailType: 'custom',
-              recipientEmail: PRIMARY_DIGEST_EMAIL,
-              subject,
-              sentBy: adminUser.id,
-              status: error ? 'failed' : 'success',
-              errorMessage: error?.message ?? null,
-              idempotencyKey,
-              customizationDetails: {
-                subType: 'consolidated_drafts',
-                period: currentPeriod,
-                generatedCount: drafts.length,
-                invoiceIds: drafts.map((d) => d.invoiceId),
-              },
-            })
-            .onConflictDoNothing();
+          if (adminUser?.id) {
+            await db
+              .insert(emailAuditLog)
+              .values({
+                resendEmailId: data?.id ?? null,
+                emailType: 'custom',
+                recipientEmail: PRIMARY_DIGEST_EMAIL,
+                subject,
+                sentBy: adminUser.id,
+                status: error ? 'failed' : 'success',
+                errorMessage: error?.message ?? null,
+                idempotencyKey,
+                customizationDetails: {
+                  subType: 'consolidated_drafts',
+                  period: currentPeriod,
+                  generatedCount: drafts.length,
+                  invoiceIds: drafts.map((d) => d.invoiceId),
+                },
+              })
+              .onConflictDoNothing();
+          }
         }
       }
+    } catch (notifyErr: unknown) {
+      const msg = notifyErr instanceof Error ? notifyErr.message : String(notifyErr);
+      console.error('[CRON:CONSOLIDATED_DRAFTS] Summary notification/audit failed:', notifyErr);
+      errors.push(`Summary notification/audit failed: ${msg}`);
     }
   }
 
