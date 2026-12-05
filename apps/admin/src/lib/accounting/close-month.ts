@@ -21,7 +21,7 @@ export async function performMonthClose(
   period: string,
   userId: string,
   opts?: { notes?: string },
-): Promise<{ error?: string }> {
+): Promise<{ error?: string; blockers?: string[] }> {
   if (!PERIOD_PATTERN.test(period)) {
     return { error: 'Period must be YYYY-MM' };
   }
@@ -42,6 +42,7 @@ export async function performMonthClose(
     if (preClose.blockers.length > 0) {
       return {
         error: `Cannot close ${period}: ${preClose.blockers.join(' ')}`,
+        blockers: preClose.blockers,
       };
     }
 

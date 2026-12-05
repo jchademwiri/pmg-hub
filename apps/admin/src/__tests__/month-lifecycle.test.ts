@@ -205,6 +205,36 @@ describe('Accounting Month Lifecycle Actions', () => {
   });
 
   describe('autoClosePreviousMonthIfNeeded', () => {
+    it('closes eligible periods through performMonthClose and writes their snapshots', async () => {
+      vi.useFakeTimers();
+      try {
+        // 6 April 2026 -> only March 2026 is eligible
+        vi.setSystemTime(new Date('2026-04-06T08:00:00Z'));
+        vi.mocked(getSnapshotByPeriod).mockResolvedValue(null);
+        vi.mocked(getFinancialSummaryForPeriod).mockResolvedValue({
+          revenue: 12000,
+          cashCollected: 10000,
+          expenses: 3000,
+          pmgShare: 0,
+          profitPool: 9000,
+          collectionRate: 83.33,
+        });
+
+        const res = await autoClosePreviousMonthIfNeeded();
+
+        expect(res.closed).toEqual(['2026-03']);
+        expect(res.skipped).toEqual([]);
+        expect(insertSnapshot).toHaveBeenCalledWith(
+          '2026-03',
+          expect.objectContaining({ revenue: 12000, expenses: 3000 }),
+          { createdBy: 'system' },
+        );
+        expect(closePeriod).toHaveBeenCalledWith('2026-03', 'system');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('skips unreconciled periods and sends an email notification via Resend', async () => {
       vi.useFakeTimers();
       const prevResendKey = process.env.PMG_RESEND_API_KEY;
