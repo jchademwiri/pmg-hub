@@ -163,6 +163,11 @@ export async function getBankingOverview(asOfDate?: string): Promise<BankingOver
 
 /**
  * Checks whether a closing period has zero-variance bank reconciliation records.
+ *
+ * A missing record is not a pass: both the cheque (1010) and savings (1020)
+ * accounts must have an explicit `reconciled` row for the period before it can
+ * close. Otherwise a month that never had its savings statement reconciled
+ * would sail through the pre-close gate.
  */
 export async function getReconciliationForPeriod(
   period: string,
@@ -178,7 +183,7 @@ export async function getReconciliationForPeriod(
   const taxReserveRecord = rows.find((r) => r.accountCode === '1030') ?? null;
 
   const isChequeReconciled = chequeRecord?.status === 'reconciled';
-  const isSavingsReconciled = savingsRecord ? savingsRecord.status === 'reconciled' : true;
+  const isSavingsReconciled = savingsRecord?.status === 'reconciled';
 
   return {
     period,

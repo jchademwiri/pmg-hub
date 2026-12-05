@@ -1,14 +1,12 @@
 import {
   getSnapshotByPeriod,
-  getFinancialSummaryForPeriod,
-  insertSnapshot,
   getUncategorizedExpensesCount,
   getDraftInvoicesCount,
   getPeriodTotals,
-  closePeriod,
   getReconciliationForPeriod,
 } from '@pmg/db';
 import { getSASTParts } from '@/lib/format';
+import { performMonthClose } from '@/lib/accounting/close-month';
 
 function fiscalYearForPeriod(period: string): number {
   const [pYr, pMo] = period.split('-').map(Number);
@@ -24,11 +22,15 @@ export async function evaluatePreCloseChecks(period: string) {
   ]);
 
   const blockers: string[] = [];
-  if (!recon.isFullyReconciled) {
+  for (const account of [
+    { label: '1010 Cheque Account', record: recon.chequeRecord },
+    { label: '1020 Savings Account', record: recon.savingsRecord },
+  ]) {
+    if (account.record?.status === 'reconciled') continue;
     blockers.push(
-      recon.chequeRecord?.status === 'variance'
-        ? 'Bank reconciliation has an unresolved variance.'
-        : 'ISO 9001 Bank Reconciliation is not completed for this period.',
+      account.record?.status === 'variance'
+        ? `${account.label} has an unresolved bank reconciliation variance.`
+        : `${account.label} bank statement has not been reconciled for this period.`,
     );
   }
   if (uncategorizedExpenses > 0) {
@@ -48,6 +50,7 @@ export async function evaluatePreCloseChecks(period: string) {
     expenseTotal: totals.expenses,
     bankReconciled: recon.isFullyReconciled,
     bankChequeStatus: recon.chequeRecord?.status ?? 'missing',
+    bankSavingsStatus: recon.savingsRecord?.status ?? 'missing',
     blockers,
   };
 }
@@ -73,20 +76,18 @@ export async function executeAutoClosePreviousMonth(): Promise<{
     const existing = await getSnapshotByPeriod(period);
     if (existing === null) {
       try {
-        // Respect the same pre-close blockers as manual close (including Bank Reconciliation).
-        const preClose = await evaluatePreCloseChecks(period);
-        if (preClose.blockers.length > 0) {
-          skipped.push({ period, blockers: preClose.blockers });
-          cursor.setMonth(cursor.getMonth() + 1);
-          continue;
+        // Same routine as a manual close, so the same blockers apply and the
+        // snapshot is written identically (createdBy: 'system').
+        const result = await performMonthClose(period, 'system');
+        if (result.error) {
+          if (result.blockers?.length) {
+            skipped.push({ period, blockers: result.blockers });
+          } else {
+            console.error(`[autoClosePreviousMonth] Skipped ${period}: ${result.error}`);
+          }
+        } else {
+          closed.push(period);
         }
-
-        const startExpr = "DATE_TRUNC('month', TIMESTAMP '" + period + "-01')";
-        const endExpr = "DATE_TRUNC('month', TIMESTAMP '" + period + "-01') + INTERVAL '1 month'";
-        const summary = await getFinancialSummaryForPeriod(startExpr, endExpr);
-        await insertSnapshot(period, summary, { createdBy: 'system' });
-        await closePeriod(period, 'system');
-        closed.push(period);
       } catch (err) {
         console.error(`[autoClosePreviousMonth] Failed for period ${period}:`, err);
       }

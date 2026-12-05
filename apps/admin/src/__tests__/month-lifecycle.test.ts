@@ -28,7 +28,7 @@ vi.mock('@pmg/db', () => ({
   getReconciliationForPeriod: vi.fn().mockResolvedValue({
     period: '2026-03',
     chequeRecord: { status: 'reconciled' },
-    savingsRecord: null,
+    savingsRecord: { status: 'reconciled' },
     taxReserveRecord: null,
     isChequeReconciled: true,
     isSavingsReconciled: true,
@@ -73,7 +73,7 @@ describe('Accounting Month Lifecycle Actions', () => {
     vi.mocked(getReconciliationForPeriod).mockResolvedValue({
       period: '2026-03',
       chequeRecord: { status: 'reconciled' } as any,
-      savingsRecord: null,
+      savingsRecord: { status: 'reconciled' } as any,
       taxReserveRecord: null,
       isChequeReconciled: true,
       isSavingsReconciled: true,
@@ -100,7 +100,7 @@ describe('Accounting Month Lifecycle Actions', () => {
       );
     });
 
-    it('blocks closing a past month if ISO 9001 Bank Reconciliation is not completed', async () => {
+    it('blocks closing a past month and names both unreconciled accounts', async () => {
       vi.mocked(getSnapshotByPeriod).mockResolvedValue(null);
       vi.mocked(getReconciliationForPeriod).mockResolvedValue({
         period: '2026-03',
@@ -108,13 +108,55 @@ describe('Accounting Month Lifecycle Actions', () => {
         savingsRecord: null,
         taxReserveRecord: null,
         isChequeReconciled: false,
-        isSavingsReconciled: true,
+        isSavingsReconciled: false,
         isFullyReconciled: false,
       });
 
       const res = await closeMonth('2026-03');
       expect(res).toHaveProperty('error');
-      expect((res as { error: string }).error).toContain('Bank Reconciliation');
+      expect((res as { error: string }).error).toContain('1010 Cheque Account');
+      expect((res as { error: string }).error).toContain('1020 Savings Account');
+      expect(insertSnapshot).not.toHaveBeenCalled();
+      expect(closePeriod).not.toHaveBeenCalled();
+    });
+
+    it('blocks closing a past month when the savings-account reconciliation is missing', async () => {
+      vi.mocked(getSnapshotByPeriod).mockResolvedValue(null);
+      vi.mocked(getReconciliationForPeriod).mockResolvedValue({
+        period: '2026-03',
+        chequeRecord: { status: 'reconciled' } as any,
+        savingsRecord: null,
+        taxReserveRecord: null,
+        isChequeReconciled: true,
+        isSavingsReconciled: false,
+        isFullyReconciled: false,
+      });
+
+      const res = await closeMonth('2026-03');
+      expect(res).toHaveProperty('error');
+      expect((res as { error: string }).error).toContain('1020 Savings Account');
+      expect((res as { error: string }).error).not.toContain('1010 Cheque Account');
+      expect(insertSnapshot).not.toHaveBeenCalled();
+      expect(closePeriod).not.toHaveBeenCalled();
+    });
+
+    it('names the cheque account when its reconciliation has a variance', async () => {
+      vi.mocked(getSnapshotByPeriod).mockResolvedValue(null);
+      vi.mocked(getReconciliationForPeriod).mockResolvedValue({
+        period: '2026-03',
+        chequeRecord: { status: 'variance' } as any,
+        savingsRecord: { status: 'reconciled' } as any,
+        taxReserveRecord: null,
+        isChequeReconciled: false,
+        isSavingsReconciled: true,
+        isFullyReconciled: false,
+      });
+
+      const res = await closeMonth('2026-03');
+      expect((res as { error: string }).error).toContain(
+        '1010 Cheque Account has an unresolved bank reconciliation variance.',
+      );
+      expect((res as { error: string }).error).not.toContain('1020 Savings Account');
       expect(insertSnapshot).not.toHaveBeenCalled();
       expect(closePeriod).not.toHaveBeenCalled();
     });
@@ -205,7 +247,37 @@ describe('Accounting Month Lifecycle Actions', () => {
   });
 
   describe('autoClosePreviousMonthIfNeeded', () => {
-    it('skips unreconciled periods and sends an email notification via Resend', async () => {
+    it('closes eligible periods through performMonthClose and writes their snapshots', async () => {
+      vi.useFakeTimers();
+      try {
+        // 6 April 2026 -> only March 2026 is eligible
+        vi.setSystemTime(new Date('2026-04-06T08:00:00Z'));
+        vi.mocked(getSnapshotByPeriod).mockResolvedValue(null);
+        vi.mocked(getFinancialSummaryForPeriod).mockResolvedValue({
+          revenue: 12000,
+          cashCollected: 10000,
+          expenses: 3000,
+          pmgShare: 0,
+          profitPool: 9000,
+          collectionRate: 83.33,
+        });
+
+        const res = await autoClosePreviousMonthIfNeeded();
+
+        expect(res.closed).toEqual(['2026-03']);
+        expect(res.skipped).toEqual([]);
+        expect(insertSnapshot).toHaveBeenCalledWith(
+          '2026-03',
+          expect.objectContaining({ revenue: 12000, expenses: 3000 }),
+          { createdBy: 'system' },
+        );
+        expect(closePeriod).toHaveBeenCalledWith('2026-03', 'system');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('skips periods whose savings account is unreconciled and sends an email notification via Resend', async () => {
       vi.useFakeTimers();
       const prevResendKey = process.env.PMG_RESEND_API_KEY;
       process.env.PMG_RESEND_API_KEY = 're_test_key';
@@ -216,11 +288,11 @@ describe('Accounting Month Lifecycle Actions', () => {
         vi.mocked(getSnapshotByPeriod).mockResolvedValue(null);
         vi.mocked(getReconciliationForPeriod).mockResolvedValue({
           period: '2026-03',
-          chequeRecord: null,
+          chequeRecord: { status: 'reconciled' } as any,
           savingsRecord: null,
           taxReserveRecord: null,
-          isChequeReconciled: false,
-          isSavingsReconciled: true,
+          isChequeReconciled: true,
+          isSavingsReconciled: false,
           isFullyReconciled: false,
         });
 
@@ -229,7 +301,7 @@ describe('Accounting Month Lifecycle Actions', () => {
         expect(res.closed).toEqual([]);
         expect(res.skipped).toHaveLength(1);
         expect(res.skipped[0].period).toBe('2026-03');
-        expect(res.skipped[0].blockers[0]).toContain('Bank Reconciliation');
+        expect(res.skipped[0].blockers[0]).toContain('1020 Savings Account');
         expect(insertSnapshot).not.toHaveBeenCalled();
         expect(closePeriod).not.toHaveBeenCalled();
 

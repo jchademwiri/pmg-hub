@@ -80,6 +80,7 @@ describe('Task 1: Accrual Revenue Migration & PMG Share (25%) Deprecation', () =
         expenseTotal: 699,
         bankReconciled: false,
         bankChequeStatus: 'missing',
+        bankSavingsStatus: 'missing',
       });
 
       const { unmount } = render(
@@ -102,6 +103,7 @@ describe('Task 1: Accrual Revenue Migration & PMG Share (25%) Deprecation', () =
       const closeBtnBlocked = await screen.findByRole('button', { name: /Close November 2026/i });
       expect(closeBtnBlocked).toBeDisabled();
       expect(screen.getByText('Resolve all checks before closing')).toBeInTheDocument();
+      expect(screen.getByText(/1010 Cheque Account/)).toBeInTheDocument();
       unmount();
 
       vi.mocked(runPreCloseChecks).mockResolvedValueOnce({
@@ -111,6 +113,7 @@ describe('Task 1: Accrual Revenue Migration & PMG Share (25%) Deprecation', () =
         expenseTotal: 699,
         bankReconciled: true,
         bankChequeStatus: 'reconciled',
+        bankSavingsStatus: 'reconciled',
       });
 
       render(
@@ -133,6 +136,9 @@ describe('Task 1: Accrual Revenue Migration & PMG Share (25%) Deprecation', () =
       const closeBtnReady = await screen.findByRole('button', { name: /Close November 2026/i });
       expect(closeBtnReady).not.toBeDisabled();
       expect(screen.getByText('November 2026 is ready to close')).toBeInTheDocument();
+      expect(
+        screen.getByText(/1010 Cheque Account and 1020 Savings Account are reconciled/),
+      ).toBeInTheDocument();
     });
   });
 

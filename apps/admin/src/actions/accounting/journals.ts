@@ -19,14 +19,16 @@ import {
   getNextJournalEntryNumber,
   isPeriodOpen,
   ensureOpenPeriod,
-  closePeriod,
   lockPeriod,
   reopenPeriod,
+  deleteSnapshot,
   getTrialBalance,
   inArray,
 } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
 import { hasSessionRole } from '@/lib/roles';
+import { performMonthClose } from '@/lib/accounting/close-month';
+import { authorizePeriodReopen } from '@/lib/accounting/reopen-guard';
 
 // ── Chart of Accounts ─────────────────────────────────────────────────────────
 
@@ -381,6 +383,9 @@ export async function voidJournalEntry(id: string, reason: string): Promise<{ er
 
 /**
  * Closes an accounting period.
+ *
+ * Shares `performMonthClose()` with `closeMonth()` so both close paths apply the
+ * same guards and both write the monthly snapshot the dashboard replays.
  */
 export async function closeAccountingPeriod(period: string): Promise<{ error?: string }> {
   const session = await getSessionOrRedirect();
@@ -388,15 +393,16 @@ export async function closeAccountingPeriod(period: string): Promise<{ error?: s
     return { error: 'Unauthorized: Admin role required.' };
   }
 
-  try {
-    await closePeriod(period, session.user.id);
-    revalidatePath('/accounting/periods');
-    revalidatePath('/accounting/journals');
-    return {};
-  } catch (err) {
-    console.error('Failed to close period:', err);
-    return { error: 'Failed to close period.' };
+  const result = await performMonthClose(period, session.user.id);
+  if (result.error) {
+    return result;
   }
+
+  revalidatePath('/accounting/periods');
+  revalidatePath('/accounting/journals');
+  revalidatePath('/dashboard');
+  revalidatePath('/insights/snapshots');
+  return {};
 }
 
 /**
@@ -421,17 +427,33 @@ export async function lockAccountingPeriod(period: string): Promise<{ error?: st
 
 /**
  * Reopens a closed accounting period.
+ *
+ * Uses the same governance as `reopenMonth()`: admin password (timing-safe),
+ * a shared rate-limit budget, and snapshot cleanup so the dashboard cannot be
+ * left showing the month as closed. Periods closed from this page never create
+ * a snapshot, so its absence is not an error — only a present one is deleted.
  */
-export async function reopenAccountingPeriod(period: string): Promise<{ error?: string }> {
+export async function reopenAccountingPeriod(
+  period: string,
+  adminPassword: string,
+): Promise<{ error?: string }> {
   const session = await getSessionOrRedirect();
   if (!hasSessionRole(session, 'admin')) {
     return { error: 'Unauthorized: Admin role required.' };
   }
 
+  const auth = await authorizePeriodReopen(session.user.id, period, adminPassword);
+  if (auth.error) {
+    return { error: auth.error };
+  }
+
   try {
     await reopenPeriod(period);
+    await deleteSnapshot(period);
     revalidatePath('/accounting/periods');
     revalidatePath('/accounting/journals');
+    revalidatePath('/dashboard');
+    revalidatePath('/insights/snapshots');
     return {};
   } catch (err) {
     console.error('Failed to reopen period:', err);
