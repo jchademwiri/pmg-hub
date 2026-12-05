@@ -5,6 +5,8 @@ import { Bar, ComposedChart, Line, CartesianGrid, ReferenceLine, XAxis, YAxis } 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   ChartContainer,
+  ChartLegend,
+  ChartLegendContent,
   ChartTooltip,
   ChartTooltipContent,
   type ChartConfig,
@@ -51,7 +53,7 @@ const LINE_SERIES = [
   },
   {
     key: 'profit',
-    label: 'Net Profit',
+    label: 'Net Cash',
     color: 'oklch(0.696 0.17 162.48)',
     yAxisId: 'left' as const,
     dashed: false,
@@ -65,7 +67,7 @@ const LINE_SERIES = [
   },
   {
     key: 'profitMargin',
-    label: 'Profit Margin',
+    label: 'Cash Margin',
     color: 'oklch(0.75 0.15 75)',
     yAxisId: 'right' as const,
     dashed: true,
@@ -73,9 +75,33 @@ const LINE_SERIES = [
 ] as const;
 
 const chartConfig: ChartConfig = Object.fromEntries([
-  ...BAR_SERIES.map((item) => [item.key, { label: item.label, color: item.color }]),
+  ...BAR_SERIES.map((item) => [
+    item.key,
+    { label: item.key === 'ar' ? 'AR' : item.label, color: item.color },
+  ]),
   ...LINE_SERIES.map((item) => [item.key, { label: item.label, color: item.color }]),
 ]);
+
+// On phones the chart drops AR and the dual-axis profitability lines and shows
+// the last six months of flows, which stay legible without horizontal scrolling.
+const COMPACT_BAR_SERIES = BAR_SERIES.filter(
+  (item) => item.key === 'invoiced' || item.key === 'revenue' || item.key === 'expenses',
+);
+
+function useIsCompactChart() {
+  const [isCompact, setIsCompact] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mediaQuery = window.matchMedia('(max-width: 1279px)');
+    const sync = () => setIsCompact(mediaQuery.matches);
+    sync();
+    mediaQuery.addEventListener('change', sync);
+    return () => mediaQuery.removeEventListener('change', sync);
+  }, []);
+
+  return isCompact;
+}
 
 function formatYAxis(value: number) {
   if (Math.abs(value) >= 1000) return `R${Math.round(value / 1000)}k`;
@@ -186,6 +212,7 @@ export function DivisionAreaChart({ data, seriesByYear, fiscalYear }: Props) {
 
   const [period, setPeriod] = useState<ChartPeriodOption>(defaultPeriod);
   const [chartType, setChartType] = useState<ChartTypeOption>('bar');
+  const isCompact = useIsCompactChart();
 
   // Restore saved period preference from localStorage on mount
   useEffect(() => {
@@ -286,6 +313,41 @@ export function DivisionAreaChart({ data, seriesByYear, fiscalYear }: Props) {
       };
     });
   }, [activeSeries, currentMonthStr, period]);
+
+  const compactData = useMemo(() => {
+    return elapsedData.slice(-6).map((row) => {
+      const profit = row.revenue - row.expenses;
+      return {
+        ...row,
+        profit,
+        profitMargin: row.revenue > 0 ? Math.round((profit / row.revenue) * 1000) / 10 : 0,
+      };
+    });
+  }, [elapsedData]);
+
+  const compactTotals = useMemo(() => {
+    const sums = compactData.reduce(
+      (acc, row) => ({
+        revenue: acc.revenue + row.revenue,
+        invoiced: acc.invoiced + row.invoiced,
+        expenses: acc.expenses + row.expenses,
+      }),
+      { revenue: 0, invoiced: 0, expenses: 0 },
+    );
+    const profit = sums.revenue - sums.expenses;
+    return {
+      ...sums,
+      profit,
+      profitMargin: sums.revenue > 0 ? (profit / sums.revenue) * 100 : 0,
+    };
+  }, [compactData]);
+
+  const compactSubtitleLabel = useMemo(() => {
+    const first = compactData[0]?.month;
+    const last = compactData[compactData.length - 1]?.month;
+    if (!first || !last) return 'Last 6 Months';
+    return `Last ${compactData.length} Months (${fmtMonthYear(first, { short: true })} – ${fmtMonthYear(last, { short: true })})`;
+  }, [compactData]);
 
   const subtitleLabel = useMemo(() => {
     const firstMonth = activeSeries[0]?.month;
@@ -391,9 +453,11 @@ export function DivisionAreaChart({ data, seriesByYear, fiscalYear }: Props) {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <CardTitle className="text-sm font-semibold text-card-foreground">
-              Revenue, Cash Receipts, and Expenses
+              Revenue, Cash Receipts &amp; Expenses
             </CardTitle>
-            <p className="text-xs text-muted-foreground mt-0.5">{subtitleLabel}</p>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {isCompact ? compactSubtitleLabel : subtitleLabel}
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -440,44 +504,46 @@ export function DivisionAreaChart({ data, seriesByYear, fiscalYear }: Props) {
             </Select>
 
             {/* Interactive Chart Type Toggles */}
-            <div className="flex flex-wrap items-center gap-1 bg-muted/50 p-0.5 rounded-lg border border-border/50 text-[10px] font-medium text-muted-foreground select-none">
-              <button
-                type="button"
-                aria-pressed={chartType === 'line'}
-                onClick={() => handleChartTypeChange('line')}
-                className={`px-3 py-1 rounded-md transition-all cursor-pointer ${
-                  chartType === 'line'
-                    ? 'bg-background text-foreground shadow-xs font-semibold'
-                    : 'hover:text-foreground'
-                }`}
-              >
-                Line
-              </button>
-              <button
-                type="button"
-                aria-pressed={chartType === 'bar'}
-                onClick={() => handleChartTypeChange('bar')}
-                className={`px-3 py-1 rounded-md transition-all cursor-pointer ${
-                  chartType === 'bar'
-                    ? 'bg-background text-foreground shadow-xs font-semibold'
-                    : 'hover:text-foreground'
-                }`}
-              >
-                Bar
-              </button>
-              <button
-                type="button"
-                aria-pressed={chartType === 'both'}
-                onClick={() => handleChartTypeChange('both')}
-                className={`px-3 py-1 rounded-md transition-all cursor-pointer ${
-                  chartType === 'both'
-                    ? 'bg-background text-foreground shadow-xs font-semibold'
-                    : 'hover:text-foreground'
-                }`}
-              >
-                Both
-              </button>
-            </div>
+            {!isCompact && (
+              <div className="flex flex-wrap items-center gap-1 bg-muted/50 p-0.5 rounded-lg border border-border/50 text-[10px] font-medium text-muted-foreground select-none">
+                <button
+                  type="button"
+                  aria-pressed={chartType === 'line'}
+                  onClick={() => handleChartTypeChange('line')}
+                  className={`px-3 py-1 rounded-md transition-all cursor-pointer ${
+                    chartType === 'line'
+                      ? 'bg-background text-foreground shadow-xs font-semibold'
+                      : 'hover:text-foreground'
+                  }`}
+                >
+                  Line
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={chartType === 'bar'}
+                  onClick={() => handleChartTypeChange('bar')}
+                  className={`px-3 py-1 rounded-md transition-all cursor-pointer ${
+                    chartType === 'bar'
+                      ? 'bg-background text-foreground shadow-xs font-semibold'
+                      : 'hover:text-foreground'
+                  }`}
+                >
+                  Bar
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={chartType === 'both'}
+                  onClick={() => handleChartTypeChange('both')}
+                  className={`px-3 py-1 rounded-md transition-all cursor-pointer ${
+                    chartType === 'both'
+                      ? 'bg-background text-foreground shadow-xs font-semibold'
+                      : 'hover:text-foreground'
+                  }`}
+                >
+                  Both
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </CardHeader>
@@ -488,97 +554,107 @@ export function DivisionAreaChart({ data, seriesByYear, fiscalYear }: Props) {
             {emptyMessage}
           </div>
         ) : (
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_150px]">
-            <div className="min-w-0 overflow-x-auto hide-scrollbar rounded-md border border-border bg-muted/20 p-4">
-              <div className="min-w-[560px]">
-                <ChartContainer config={chartConfig} className="aspect-auto h-[230px] w-full">
-                  <ComposedChart
-                    data={chartData}
-                    barGap={0}
-                    barCategoryGap="25%"
-                    margin={{ top: 12, right: 12, left: 0, bottom: 0 }}
+          <>
+            <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_150px]">
+              <div className="min-w-0 overflow-x-auto hide-scrollbar rounded-md border border-border bg-muted/20 p-3 sm:p-4">
+                <div className={isCompact ? 'w-full' : 'min-w-[560px]'}>
+                  <ChartContainer
+                    config={chartConfig}
+                    className={
+                      isCompact ? 'aspect-auto h-[230px] w-full' : 'aspect-auto h-[250px] w-full'
+                    }
                   >
-                    <CartesianGrid
-                      strokeDasharray="2 4"
-                      stroke="var(--border)"
-                      opacity={0.6}
-                      vertical={false}
-                    />
-                    <XAxis
-                      dataKey="month"
-                      tickFormatter={formatXAxisTick}
-                      tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                      tickMargin={8}
-                    />
-                    <YAxis
-                      yAxisId="left"
-                      tickFormatter={(value) => formatYAxis(Number(value))}
-                      tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                      width={46}
-                    />
-                    {(chartType === 'line' || chartType === 'both') && (
-                      <YAxis
-                        yAxisId="right"
-                        orientation="right"
-                        tickFormatter={(value) => `${Math.round(Number(value))}%`}
+                    <ComposedChart
+                      data={isCompact ? compactData : chartData}
+                      barGap={0}
+                      barCategoryGap="25%"
+                      margin={{ top: 12, right: 12, left: 0, bottom: 0 }}
+                    >
+                      <CartesianGrid
+                        strokeDasharray="2 4"
+                        stroke="var(--border)"
+                        opacity={0.6}
+                        vertical={false}
+                      />
+                      <XAxis
+                        dataKey="month"
+                        tickFormatter={formatXAxisTick}
                         tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
                         axisLine={false}
                         tickLine={false}
-                        width={40}
+                        tickMargin={8}
                       />
-                    )}
-                    {chartType !== 'bar' && hasNegativeProfit && (
-                      <ReferenceLine
+                      <YAxis
                         yAxisId="left"
-                        y={0}
-                        stroke="var(--border)"
-                        strokeDasharray="3 3"
+                        tickFormatter={(value) => formatYAxis(Number(value))}
+                        tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
+                        axisLine={false}
+                        tickLine={false}
+                        width={46}
                       />
-                    )}
-                    <ChartTooltip
-                      payloadUniqBy={(item) => item.dataKey}
-                      cursor={
-                        chartType === 'bar'
-                          ? { fill: 'var(--muted)', opacity: 0.35 }
-                          : {
-                              stroke: 'var(--border)',
-                              strokeWidth: 1,
-                              strokeDasharray: '2 2',
-                              opacity: 0.8,
-                            }
-                      }
-                      content={
-                        <ChartTooltipContent
-                          className="min-w-40 border-border bg-card px-3 py-2.5"
-                          labelClassName="mb-2 border-b border-border pb-1.5 text-muted-foreground"
-                          labelFormatter={(value) => fmtMonthYear(value as string)}
-                          formatter={(value, name, item) => (
-                            <>
-                              <span
-                                className="inline-block size-2.5 shrink-0 rounded-sm"
-                                style={{ background: item.color }}
-                              />
-                              <div className="flex flex-1 items-center justify-between gap-4 leading-none">
-                                <span className="text-muted-foreground">{name}</span>
-                                <span className="font-semibold tabular-nums text-foreground">
-                                  {item.dataKey === 'profitMargin'
-                                    ? `${Number(value).toFixed(1)}%`
-                                    : formatZAR(Number(value))}
-                                </span>
-                              </div>
-                            </>
-                          )}
+                      {!isCompact && (chartType === 'line' || chartType === 'both') && (
+                        <YAxis
+                          yAxisId="right"
+                          orientation="right"
+                          tickFormatter={(value) => `${Math.round(Number(value))}%`}
+                          tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
+                          axisLine={false}
+                          tickLine={false}
+                          width={40}
                         />
-                      }
-                    />
+                      )}
+                      {!isCompact && chartType !== 'bar' && hasNegativeProfit && (
+                        <ReferenceLine
+                          yAxisId="left"
+                          y={0}
+                          stroke="var(--border)"
+                          strokeDasharray="3 3"
+                        />
+                      )}
+                      <ChartTooltip
+                        payloadUniqBy={(item) => item.dataKey}
+                        cursor={
+                          isCompact || chartType === 'bar'
+                            ? { fill: 'var(--muted)', opacity: 0.35 }
+                            : {
+                                stroke: 'var(--border)',
+                                strokeWidth: 1,
+                                strokeDasharray: '2 2',
+                                opacity: 0.8,
+                              }
+                        }
+                        content={
+                          <ChartTooltipContent
+                            className="min-w-40 border-border bg-card px-3 py-2.5"
+                            labelClassName="mb-2 border-b border-border pb-1.5 text-muted-foreground"
+                            labelFormatter={(value) => fmtMonthYear(value as string)}
+                            formatter={(value, name, item) => (
+                              <>
+                                <span
+                                  className="inline-block size-2.5 shrink-0 rounded-sm"
+                                  style={{ background: item.color }}
+                                />
+                                <div className="flex flex-1 items-center justify-between gap-4 leading-none">
+                                  <span className="text-muted-foreground">{name}</span>
+                                  <span className="font-semibold tabular-nums text-foreground">
+                                    {item.dataKey === 'profitMargin'
+                                      ? `${Number(value).toFixed(1)}%`
+                                      : formatZAR(Number(value))}
+                                  </span>
+                                </div>
+                              </>
+                            )}
+                          />
+                        }
+                      />
 
-                    {/* Column Bars */}
-                    {(chartType === 'bar' || chartType === 'both') &&
-                      visibleBarSeries.map((item) => (
+                      {/* Column Bars */}
+                      {(isCompact
+                        ? COMPACT_BAR_SERIES
+                        : chartType === 'bar' || chartType === 'both'
+                          ? visibleBarSeries
+                          : []
+                      ).map((item) => (
                         <Bar
                           key={`bar-${item.key}`}
                           yAxisId="left"
@@ -590,105 +666,152 @@ export function DivisionAreaChart({ data, seriesByYear, fiscalYear }: Props) {
                         />
                       ))}
 
-                    {/* Trend Lines: Net Profit, Expenses & Profit Margin % */}
-                    {(chartType === 'line' || chartType === 'both') &&
-                      LINE_SERIES.map((item) => {
-                        const isBoth = chartType === 'both';
-                        const lineOpacity = isBoth ? (item.dashed ? 0.45 : 0.6) : 1;
-                        return (
-                          <Line
-                            key={`line-${item.key}`}
-                            yAxisId={item.yAxisId}
-                            type="monotone"
-                            dataKey={item.key}
-                            name={item.label}
-                            stroke={item.color}
-                            strokeWidth={isBoth ? (item.dashed ? 1.5 : 2) : item.dashed ? 2 : 2.5}
-                            strokeDasharray={item.dashed ? '4 4' : undefined}
-                            strokeOpacity={lineOpacity}
-                            dot={{
-                              r: item.dashed ? 3 : 4,
-                              strokeWidth: isBoth ? 1.75 : 2,
-                              strokeOpacity: lineOpacity,
-                              fill: 'hsl(var(--background))',
-                              stroke: item.color,
-                            }}
-                            activeDot={{ r: 6, strokeOpacity: 1 }}
-                          />
-                        );
-                      })}
-                  </ComposedChart>
-                </ChartContainer>
+                      {/* Trend Lines: Net Profit, Expenses & Profit Margin % */}
+                      {!isCompact &&
+                        (chartType === 'line' || chartType === 'both') &&
+                        LINE_SERIES.map((item) => {
+                          const isBoth = chartType === 'both';
+                          const lineOpacity = isBoth ? (item.dashed ? 0.45 : 0.6) : 1;
+                          return (
+                            <Line
+                              key={`line-${item.key}`}
+                              yAxisId={item.yAxisId}
+                              type="monotone"
+                              dataKey={item.key}
+                              name={item.label}
+                              stroke={item.color}
+                              strokeWidth={isBoth ? (item.dashed ? 1.5 : 2) : item.dashed ? 2 : 2.5}
+                              strokeDasharray={item.dashed ? '4 4' : undefined}
+                              strokeOpacity={lineOpacity}
+                              dot={{
+                                r: item.dashed ? 3 : 4,
+                                strokeWidth: isBoth ? 1.75 : 2,
+                                strokeOpacity: lineOpacity,
+                                fill: 'hsl(var(--background))',
+                                stroke: item.color,
+                              }}
+                              activeDot={{ r: 6, strokeOpacity: 1 }}
+                            />
+                          );
+                        })}
+                      <ChartLegend
+                        content={
+                          <ChartLegendContent className="flex-wrap gap-y-1 text-[10px] sm:text-xs" />
+                        }
+                      />
+                    </ComposedChart>
+                  </ChartContainer>
+                </div>
+              </div>
+
+              <div className="hidden xl:flex flex-col justify-center gap-3.5 text-right">
+                <div>
+                  <p className="text-xs font-medium text-[color:var(--chart-1)]">Total Revenue</p>
+                  <p className="mt-0.5 text-lg font-semibold tabular-nums text-foreground">
+                    {formatZAR(totals.invoiced)}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground/80">
+                    Avg: {formatZAR(averages.invoiced)}/mo
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-[color:oklch(0.72_0.16_150)]">
+                    Total Cash Receipts
+                  </p>
+                  <p className="mt-0.5 text-lg font-semibold tabular-nums text-foreground">
+                    {formatZAR(totals.revenue)}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground/80">
+                    Avg: {formatZAR(averages.revenue)}/mo
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-[color:oklch(0.696_0.17_162.48)]">
+                    Net Cash
+                  </p>
+                  <p
+                    className={`mt-0.5 text-lg font-semibold tabular-nums ${
+                      totals.profit < 0 ? 'text-[color:var(--chart-expense)]' : 'text-foreground'
+                    }`}
+                  >
+                    {formatZAR(totals.profit)}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground/80">
+                    Cash margin: {totals.profitMargin.toFixed(1)}%
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-[color:oklch(0.62_0.19_293)]">
+                    Accounts Receivable
+                  </p>
+                  <p className="mt-0.5 text-lg font-semibold tabular-nums text-foreground">
+                    {formatZAR(currentAR)}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground/80">
+                    As of {fmtMonthYear(elapsedData[elapsedData.length - 1]?.month)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-[color:var(--chart-expense)]">
+                    Total Expenses
+                  </p>
+                  <p className="mt-0.5 text-lg font-semibold tabular-nums text-foreground">
+                    {formatZAR(totals.expenses)}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground/80">
+                    Avg: {formatZAR(averages.expenses)}/mo
+                  </p>
+                </div>
               </div>
             </div>
 
-            <div className="hidden lg:flex flex-col justify-center gap-3.5 text-right">
-              <div>
-                <p className="text-xs font-medium text-[color:var(--chart-1)]">Total Revenue</p>
-                <p className="mt-0.5 text-lg font-semibold tabular-nums text-foreground">
-                  {formatZAR(totals.invoiced)}
-                </p>
-                <p className="text-[10px] text-muted-foreground/80">
-                  Avg: {formatZAR(averages.invoiced)}/mo
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-[color:oklch(0.72_0.16_150)]">
-                  Total Cash Receipts
-                </p>
-                <p className="mt-0.5 text-lg font-semibold tabular-nums text-foreground">
-                  {formatZAR(totals.revenue)}
-                </p>
-                <p className="text-[10px] text-muted-foreground/80">
-                  Avg: {formatZAR(averages.revenue)}/mo
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-[color:oklch(0.696_0.17_162.48)]">
-                  Net Profit
-                </p>
-                <p
-                  className={`mt-0.5 text-lg font-semibold tabular-nums ${
-                    totals.profit < 0 ? 'text-[color:var(--chart-expense)]' : 'text-foreground'
-                  }`}
+            <div className="mt-3 grid grid-cols-2 gap-2.5 xl:hidden">
+              {[
+                {
+                  label: 'Revenue',
+                  value: (isCompact ? compactTotals : totals).invoiced,
+                  className: 'text-[color:var(--chart-1)]',
+                },
+                {
+                  label: 'Cash receipts',
+                  value: (isCompact ? compactTotals : totals).revenue,
+                  className: 'text-[color:oklch(0.72_0.16_150)]',
+                },
+                {
+                  label: 'Net cash',
+                  value: (isCompact ? compactTotals : totals).profit,
+                  className:
+                    (isCompact ? compactTotals : totals).profit < 0
+                      ? 'text-[color:var(--chart-expense)]'
+                      : 'text-foreground',
+                },
+                {
+                  label: 'Expenses',
+                  value: (isCompact ? compactTotals : totals).expenses,
+                  className: 'text-[color:var(--chart-expense)]',
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2"
                 >
-                  {formatZAR(totals.profit)}
-                </p>
-                <p className="text-[10px] text-muted-foreground/80">
-                  Margin: {totals.profitMargin.toFixed(1)}%
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-[color:oklch(0.62_0.19_293)]">
-                  Accounts Receivable
-                </p>
-                <p className="mt-0.5 text-lg font-semibold tabular-nums text-foreground">
-                  {formatZAR(currentAR)}
-                </p>
-                <p className="text-[10px] text-muted-foreground/80">
-                  As of {fmtMonthYear(elapsedData[elapsedData.length - 1]?.month)}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-[color:var(--chart-expense)]">
-                  Total Expenses
-                </p>
-                <p className="mt-0.5 text-lg font-semibold tabular-nums text-foreground">
-                  {formatZAR(totals.expenses)}
-                </p>
-                <p className="text-[10px] text-muted-foreground/80">
-                  Avg: {formatZAR(averages.expenses)}/mo
-                </p>
-              </div>
+                  <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                    {item.label}
+                  </p>
+                  <p className={`mt-0.5 text-sm font-semibold tabular-nums ${item.className}`}>
+                    {formatZAR(item.value)}
+                  </p>
+                </div>
+              ))}
             </div>
-          </div>
+          </>
         )}
 
         <p className="mt-5 text-xs text-muted-foreground">
           Revenue is client-facing invoice totals. Cash Receipts is payments received. Accounts
           Receivable is the cumulative outstanding balance owed on open invoices as of each
-          month-end. Expenses are recorded expenses. Net Profit is Cash Receipts minus Expenses, and
-          Profit Margin is the percentage of Cash Receipts retained as Net Profit.
+          month-end. Expenses are recorded expenses. Net Cash is Cash Receipts minus Expenses, and
+          Cash Margin is the percentage of Cash Receipts retained as Net Cash.
         </p>
       </CardContent>
     </Card>
