@@ -3,10 +3,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
-const { mockCheckRateLimit } = vi.hoisted(() => ({ mockCheckRateLimit: vi.fn() }));
+const { mockCheckRateLimit, mockEvaluatePreCloseChecks } = vi.hoisted(() => ({
+  mockCheckRateLimit: vi.fn(),
+  mockEvaluatePreCloseChecks: vi.fn(),
+}));
 vi.mock('@/lib/rate-limit', () => ({
   checkRateLimit: mockCheckRateLimit,
   getClientIp: vi.fn().mockResolvedValue('127.0.0.1'),
+}));
+vi.mock('@/lib/accounting/pre-close', () => ({
+  evaluatePreCloseChecks: mockEvaluatePreCloseChecks,
+  executeAutoClosePreviousMonth: vi.fn(),
 }));
 vi.mock('@/lib/auth', () => ({
   getSessionOrRedirect: vi.fn().mockResolvedValue({ user: { id: 'admin-1', role: 'admin' } }),
@@ -88,9 +95,19 @@ vi.mock('@pmg/db', () => ({
 }));
 
 import { postInvoiceIssueJournalEntry, postPaymentJournalEntries } from '@/lib/accounting/posting';
-import { reopenAccountingPeriod, updateChartAccount } from '@/actions/accounting/journals';
+import {
+  closeAccountingPeriod,
+  reopenAccountingPeriod,
+  updateChartAccount,
+} from '@/actions/accounting/journals';
 import { reopenMonth } from '@/actions/accounting/snapshots';
-import { deleteSnapshot } from '@pmg/db';
+import {
+  closePeriod,
+  deleteSnapshot,
+  getFinancialSummaryForPeriod,
+  getSnapshotByPeriod,
+  insertSnapshot,
+} from '@pmg/db';
 
 describe('Accounting Audit Regressions (P0 & P1)', () => {
   beforeEach(() => {
@@ -149,6 +166,61 @@ describe('Accounting Audit Regressions (P0 & P1)', () => {
     expect(setPayload.name).toBe('Renamed Bank Account');
     expect('isActive' in setPayload).toBe(false);
     expect('isPostingAccount' in setPayload).toBe(false);
+  });
+
+  describe('closeAccountingPeriod', () => {
+    beforeEach(() => {
+      vi.mocked(getSnapshotByPeriod).mockResolvedValue(null);
+      vi.mocked(getFinancialSummaryForPeriod).mockResolvedValue({
+        revenue: 15000,
+        cashCollected: 12000,
+        expenses: 4000,
+        pmgShare: 0,
+        profitPool: 11000,
+        collectionRate: 80,
+      });
+      vi.mocked(insertSnapshot).mockReset();
+      vi.mocked(closePeriod).mockReset();
+      mockEvaluatePreCloseChecks.mockResolvedValue({
+        uncategorizedExpenses: 0,
+        draftInvoices: 0,
+        incomeTotal: 15000,
+        expenseTotal: 4000,
+        bankReconciled: true,
+        bankChequeStatus: 'reconciled',
+        blockers: [],
+      });
+    });
+
+    it('writes the monthly snapshot before closing, like closeMonth', async () => {
+      const res = await closeAccountingPeriod('2026-10');
+
+      expect(res).toEqual({});
+      expect(insertSnapshot).toHaveBeenCalledWith(
+        '2026-10',
+        expect.objectContaining({ revenue: 15000, expenses: 4000 }),
+        { createdBy: 'admin-1' },
+      );
+      expect(closePeriod).toHaveBeenCalledWith('2026-10', 'admin-1');
+    });
+
+    it('refuses to close when the pre-close blockers closeMonth would reject apply', async () => {
+      mockEvaluatePreCloseChecks.mockResolvedValueOnce({
+        uncategorizedExpenses: 0,
+        draftInvoices: 0,
+        incomeTotal: 0,
+        expenseTotal: 0,
+        bankReconciled: false,
+        bankChequeStatus: 'missing',
+        blockers: ['ISO 9001 Bank Reconciliation is not completed for this period.'],
+      });
+
+      const res = await closeAccountingPeriod('2026-10');
+
+      expect(res.error).toContain('Bank Reconciliation');
+      expect(insertSnapshot).not.toHaveBeenCalled();
+      expect(closePeriod).not.toHaveBeenCalled();
+    });
   });
 
   describe('reopenAccountingPeriod', () => {

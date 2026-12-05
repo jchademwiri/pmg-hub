@@ -5,16 +5,14 @@ import { revalidatePath } from 'next/cache';
 import {
   getSnapshotByPeriod,
   getFinancialSummaryForPeriod,
-  insertSnapshot,
   deleteSnapshot,
-  closePeriod,
   reopenPeriod,
   getTrialBalance,
 } from '@pmg/db';
-import { getSASTParts } from '@/lib/format';
 import { getSessionOrRedirect } from '@/lib/auth';
 import { hasSessionRole } from '@/lib/roles';
 import { evaluatePreCloseChecks, executeAutoClosePreviousMonth } from '@/lib/accounting/pre-close';
+import { performMonthClose } from '@/lib/accounting/close-month';
 import { authorizePeriodReopen } from '@/lib/accounting/reopen-guard';
 
 const periodSchema = z.string().regex(/^\d{4}-\d{2}$/);
@@ -66,49 +64,21 @@ export async function runPreCloseChecks(period: string): Promise<{
 export async function closeMonth(
   period: string,
   opts?: { notes?: string },
-): Promise<{} | { error: string }> {
+): Promise<{ error?: string }> {
   const session = await getSessionOrRedirect();
   if (!hasSessionRole(session, 'admin')) {
     return { error: 'Unauthorized: Admin role required to close accounting periods.' };
   }
 
-  const parsed = periodSchema.safeParse(period);
-  if (!parsed.success) {
-    return { error: 'Period must be YYYY-MM' };
+  const result = await performMonthClose(period, session.user.id, opts);
+  if (result.error) {
+    return result;
   }
 
-  const { year, month } = getSASTParts();
-  const currentPeriod = `${year}-${String(month + 1).padStart(2, '0')}`;
-  if (period >= currentPeriod) {
-    return { error: 'The current or future month cannot be closed until it has concluded.' };
-  }
-
-  const existing = await getSnapshotByPeriod(period);
-  if (existing !== null) {
-    return { error: 'Month already closed' };
-  }
-
-  try {
-    const preClose = await evaluatePreCloseChecks(period);
-    if (preClose.blockers.length > 0) {
-      return {
-        error: `Cannot close ${period}: ${preClose.blockers.join(' ')}`,
-      };
-    }
-
-    const startExpr = "DATE_TRUNC('month', TIMESTAMP '" + period + "-01')";
-    const endExpr = "DATE_TRUNC('month', TIMESTAMP '" + period + "-01') + INTERVAL '1 month'";
-    const summary = await getFinancialSummaryForPeriod(startExpr, endExpr);
-    await insertSnapshot(period, summary, { createdBy: session.user.id, notes: opts?.notes });
-    await closePeriod(period, session.user.id);
-    revalidatePath('/dashboard');
-    revalidatePath('/insights/snapshots');
-    revalidatePath('/finance/projections');
-    return {};
-  } catch (err) {
-    console.error('Failed to close month:', err);
-    return { error: 'Failed to close accounting period.' };
-  }
+  revalidatePath('/dashboard');
+  revalidatePath('/insights/snapshots');
+  revalidatePath('/finance/projections');
+  return {};
 }
 
 export async function reopenMonth(

@@ -19,7 +19,6 @@ import {
   getNextJournalEntryNumber,
   isPeriodOpen,
   ensureOpenPeriod,
-  closePeriod,
   lockPeriod,
   reopenPeriod,
   deleteSnapshot,
@@ -28,6 +27,7 @@ import {
 } from '@pmg/db';
 import { getSessionOrRedirect } from '@/lib/auth';
 import { hasSessionRole } from '@/lib/roles';
+import { performMonthClose } from '@/lib/accounting/close-month';
 import { authorizePeriodReopen } from '@/lib/accounting/reopen-guard';
 
 // ── Chart of Accounts ─────────────────────────────────────────────────────────
@@ -383,6 +383,9 @@ export async function voidJournalEntry(id: string, reason: string): Promise<{ er
 
 /**
  * Closes an accounting period.
+ *
+ * Shares `performMonthClose()` with `closeMonth()` so both close paths apply the
+ * same guards and both write the monthly snapshot the dashboard replays.
  */
 export async function closeAccountingPeriod(period: string): Promise<{ error?: string }> {
   const session = await getSessionOrRedirect();
@@ -390,15 +393,16 @@ export async function closeAccountingPeriod(period: string): Promise<{ error?: s
     return { error: 'Unauthorized: Admin role required.' };
   }
 
-  try {
-    await closePeriod(period, session.user.id);
-    revalidatePath('/accounting/periods');
-    revalidatePath('/accounting/journals');
-    return {};
-  } catch (err) {
-    console.error('Failed to close period:', err);
-    return { error: 'Failed to close period.' };
+  const result = await performMonthClose(period, session.user.id);
+  if (result.error) {
+    return result;
   }
+
+  revalidatePath('/accounting/periods');
+  revalidatePath('/accounting/journals');
+  revalidatePath('/dashboard');
+  revalidatePath('/insights/snapshots');
+  return {};
 }
 
 /**
