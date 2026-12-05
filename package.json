@@ -13,6 +13,7 @@
     "db:push": "bun --filter @pmg/db db:push",
     "db:reset": "bun --filter @pmg/db db:reset",
     "db:seed": "bun --filter @pmg/db db:seed",
+    "db:backfill-reconciliation-expenses": "bun --filter @pmg/db db:backfill-reconciliation-expenses",
     "db:studio": "bun --filter @pmg/db db:studio"
   },
   "catalog": {

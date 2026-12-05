@@ -60,19 +60,55 @@ function accrualRevenueSubquery() {
 }
 
 /**
+ * Labels for GL-only postings that never have an operational `expenses` row:
+ * bad-debt write-offs post from billing/invoices and depreciation posts from the
+ * annual run, so there is no category to inherit. These are the labels the rest
+ * of the UI already uses for those lines (e.g. the division "Bad Debt" metric).
+ */
+const GL_ONLY_EXPENSE_LABELS: Record<string, string> = {
+  '5150': 'Bad Debt',
+  '5170': 'Depreciation',
+};
+
+const GL_ONLY_EXPENSE_LABEL_CASE = sql.join(
+  Object.entries(GL_ONLY_EXPENSE_LABELS).map(([code, label]) => sql`WHEN ${code} THEN ${label}`),
+  sql` `,
+);
+
+/**
  * Hybrid Operating Expenses UNION ALL subquery:
  * - Post-cutover (>= GL_CUTOVER_DATE): posted GL expense lines excluding 5120 (Director Rem) & 5160 (Income Tax)
  * - Pre-cutover (< GL_CUTOVER_DATE): `expenses` table excluding 'director salary'
+ *
+ * `label` carries the operational expense category for both halves so category
+ * breakdowns can share this single source of truth instead of re-deriving the
+ * predicates. Post-cutover GL lines resolve the label from the `expenses` row
+ * that created the journal entry (via journal_entries.source_id), which keeps
+ * the operational category names the reports already use — chart accounts are
+ * many-to-one (e.g. 5110 "Bank Charges" and 5140 "Miscellaneous Expense" each
+ * absorb several operational categories).
+ *
+ * The join deliberately keys on `source_table` alone rather than
+ * `source_module = 'expense'`: entries posted before that module convention was
+ * standardised (and any future caller that uses another module name) still
+ * point at the right `expenses` row, so their operational category survives.
  */
-function operatingExpensesSubquery() {
+export function operatingExpensesSubquery() {
   return sql`
     SELECT
       je.entry_date::date AS dt,
       je.division_id AS division_id,
-      (COALESCE(jl.debit::numeric, 0) - COALESCE(jl.credit::numeric, 0)) AS amount
+      (COALESCE(jl.debit::numeric, 0) - COALESCE(jl.credit::numeric, 0)) AS amount,
+      COALESCE(
+        NULLIF(TRIM(src_expense.category), ''),
+        CASE ca.code ${GL_ONLY_EXPENSE_LABEL_CASE} ELSE ca.name END
+      ) AS label
     FROM journal_lines jl
     INNER JOIN journal_entries je ON je.id = jl.journal_entry_id
     INNER JOIN chart_accounts ca ON ca.id = jl.account_id
+    LEFT JOIN expenses src_expense
+      ON je.source_table = 'expenses'
+     AND src_expense.id  = je.source_id
     WHERE je.status = 'posted'
       AND ca.type = 'expense'
       AND ca.code NOT IN ('5120', '5160')
@@ -81,7 +117,8 @@ function operatingExpensesSubquery() {
     SELECT
       e.date::date AS dt,
       e.division_id AS division_id,
-      e.amount::numeric AS amount
+      e.amount::numeric AS amount,
+      COALESCE(NULLIF(TRIM(e.category), ''), 'Uncategorized') AS label
     FROM expenses e
     WHERE LOWER(COALESCE(e.category, '')) <> 'director salary'
       AND e.date::date < ${GL_CUTOVER_DATE}::date
@@ -218,25 +255,29 @@ export async function getCashCollectedByDivision(
 export async function getExpensesByDivision(): Promise<
   { divisionId: string; divisionName: string; total: number }[]
 > {
-  // Scope to the current South African fiscal year (March 1 – Feb 28/29)
-  const result: { divisionId: string; divisionName: string; total: string }[] = await db
-    .select({
-      divisionId: divisions.id,
-      divisionName: divisions.name,
-      total: sql<string>`COALESCE(SUM(${expenses.amount}), '0')`,
-    })
-    .from(expenses)
-    .innerJoin(divisions, eq(expenses.divisionId, divisions.id))
-    .where(
-      sql`EXTRACT(YEAR FROM (${expenses.date}::date - INTERVAL '2 months'))::int = EXTRACT(YEAR FROM (timezone('Africa/Johannesburg', now()) - INTERVAL '2 months'))::int AND LOWER(COALESCE(${expenses.category}, '')) <> 'director salary'`,
-    )
-    .groupBy(divisions.id, divisions.name)
-    .orderBy(desc(sql`SUM(${expenses.amount})`));
-  return result.map((row) => ({
-    divisionId: row.divisionId,
-    divisionName: row.divisionName,
-    total: Number(row.total),
-  }));
+  // Scope to the current South African fiscal year (March 1 – Feb 28/29) and use
+  // the same GL-first source as getCurrentMonthSummary()/getMonthlyFinancials()
+  // so the Dashboard expense breakdown cannot disagree with total OpEx.
+  const result = await db.execute(sql`
+    WITH opex AS (${operatingExpensesSubquery()})
+    SELECT
+      d.id AS "divisionId",
+      d.name AS "divisionName",
+      COALESCE(SUM(o.amount), 0) AS total
+    FROM opex o
+    INNER JOIN divisions d ON d.id = o.division_id
+    WHERE EXTRACT(YEAR FROM (o.dt - INTERVAL '2 months'))::int
+        = EXTRACT(YEAR FROM (timezone('Africa/Johannesburg', now()) - INTERVAL '2 months'))::int
+    GROUP BY d.id, d.name
+    ORDER BY SUM(o.amount) DESC
+  `);
+  return (result.rows as { divisionId: string; divisionName: string; total: string }[]).map(
+    (row) => ({
+      divisionId: row.divisionId,
+      divisionName: row.divisionName,
+      total: Number(row.total),
+    }),
+  );
 }
 
 export async function getMonthlyRevenueByDivision(
@@ -439,18 +480,22 @@ export async function getPreviousYearYTDSummary(): Promise<PeriodSummary> {
 export async function getExpensesByCategoryForYear(
   year: number,
 ): Promise<{ category: string; total: number }[]> {
-  const result: { category: string; total: string }[] = await db
-    .select({
-      category: expenses.category,
-      total: sql<string>`COALESCE(SUM(${expenses.amount}), '0')`,
-    })
-    .from(expenses)
-    .where(
-      sql`EXTRACT(YEAR FROM (${expenses.date}::date - INTERVAL '2 months'))::int = ${Number(year)}`,
-    )
-    .groupBy(expenses.category)
-    .orderBy(desc(sql`SUM(${expenses.amount})`));
-  return result.map((r) => ({ category: r.category, total: Number(r.total) }));
+  // Every row is labelled by its operational expense category (post-cutover rows
+  // resolve it from the originating `expenses` row, with the chart-account name
+  // only as a fallback), so the breakdown describes the exact same GL-first
+  // totals used by the P&L and Dashboard without renaming categories.
+  const result = await db.execute(sql`
+    WITH opex AS (${operatingExpensesSubquery()})
+    SELECT label AS category, COALESCE(SUM(amount), 0) AS total
+    FROM opex
+    WHERE EXTRACT(YEAR FROM (dt - INTERVAL '2 months'))::int = ${Number(year)}
+    GROUP BY label
+    ORDER BY SUM(amount) DESC
+  `);
+  return (result.rows as { category: string; total: string }[]).map((r) => ({
+    category: r.category,
+    total: Number(r.total),
+  }));
 }
 
 /**
@@ -478,19 +523,22 @@ export async function getDistinctYears(): Promise<number[]> {
 export async function getMonthlyFinancialsForYear(
   year: number,
 ): Promise<{ month: string; revenue: number; expenses: number }[]> {
+  // GL-first (hybrid pre/post GL_CUTOVER_DATE) so the YTD chart agrees with
+  // getCurrentMonthSummary(), getMonthlyFinancials() and the P&L report.
   const result = await db.execute(sql`
-    WITH rev AS (
-      SELECT TO_CHAR(date::date, 'YYYY-MM') AS month, COALESCE(SUM(amount), 0) AS revenue
-      FROM income
-      WHERE EXTRACT(YEAR FROM (date::date - INTERVAL '2 months'))::int = ${Number(year)}
-      GROUP BY TO_CHAR(date::date, 'YYYY-MM')
+    WITH accrual_rev AS (${accrualRevenueSubquery()}),
+    opex AS (${operatingExpensesSubquery()}),
+    rev AS (
+      SELECT TO_CHAR(dt, 'YYYY-MM') AS month, COALESCE(SUM(amount), 0) AS revenue
+      FROM accrual_rev
+      WHERE EXTRACT(YEAR FROM (dt - INTERVAL '2 months'))::int = ${Number(year)}
+      GROUP BY TO_CHAR(dt, 'YYYY-MM')
     ),
     exp AS (
-      SELECT TO_CHAR(date::date, 'YYYY-MM') AS month, COALESCE(SUM(amount), 0) AS expenses
-      FROM expenses
-      WHERE EXTRACT(YEAR FROM (date::date - INTERVAL '2 months'))::int = ${Number(year)}
-        AND LOWER(COALESCE(category, '')) <> 'director salary'
-      GROUP BY TO_CHAR(date::date, 'YYYY-MM')
+      SELECT TO_CHAR(dt, 'YYYY-MM') AS month, COALESCE(SUM(amount), 0) AS expenses
+      FROM opex
+      WHERE EXTRACT(YEAR FROM (dt - INTERVAL '2 months'))::int = ${Number(year)}
+      GROUP BY TO_CHAR(dt, 'YYYY-MM')
     )
     SELECT COALESCE(rev.month, exp.month) AS month,
            COALESCE(rev.revenue, 0) AS revenue,

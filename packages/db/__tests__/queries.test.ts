@@ -98,9 +98,23 @@ describe('getRevenueByDivision', () => {
 
 describe('getExpensesByDivision', () => {
   it('returns [] when db returns []', async () => {
-    mockChain([]);
+    mockExecute.mockResolvedValue({ rows: [] });
     const result = await getExpensesByDivision();
     expect(result).toEqual([]);
+  });
+
+  it('maps GL-first totals to numbers per division', async () => {
+    mockExecute.mockResolvedValue({
+      rows: [
+        { divisionId: 'div-1', divisionName: 'Playhouse Media Group', total: '1200.50' },
+        { divisionId: 'div-2', divisionName: 'TenderEdge', total: '0' },
+      ],
+    });
+    const result = await getExpensesByDivision();
+    expect(result).toEqual([
+      { divisionId: 'div-1', divisionName: 'Playhouse Media Group', total: 1200.5 },
+      { divisionId: 'div-2', divisionName: 'TenderEdge', total: 0 },
+    ]);
   });
 });
 

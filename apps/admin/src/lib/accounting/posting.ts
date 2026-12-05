@@ -72,6 +72,9 @@ const MISC_EXPENSE_CODE = '5140'; // Miscellaneous Expense (fallback)
 const BAD_DEBT_EXPENSE_CODE = '5150'; // Bad Debt Expense
 const SMALL_EQUIPMENT_EXPENSE_CODE = '5030'; // Office & Small Equipment (< R7,000 SARS write-off)
 const FIXED_ASSETS_PPE_CODE = '1500'; // Property, Plant & Equipment (>= R7,000 capitalized)
+const DIRECTOR_REMUNERATION_CODE = '5120'; // Director's Remuneration (reported separately from OpEx)
+const INCOME_TAX_EXPENSE_CODE = '5160'; // Income Tax Expense (non-cash accrual, never operational)
+const DIRECTOR_SALARY_EXPENSE_CATEGORY = 'Director Salary'; // canonical category excluded from OpEx
 
 export const SARS_SMALL_ASSET_THRESHOLD = 7000;
 
@@ -1904,14 +1907,23 @@ export async function postBankReconciliationAllocations(data: {
         const creditAccount = isInflow ? contraAccount : bankAccount;
         const desc = line.description.trim();
 
+        // 5120 (Director's Remuneration) must mirror with the canonical
+        // 'Director Salary' category so OpEx/division aggregates exclude it —
+        // matching postOwnerWithdrawalJournalEntry(). 5160 (Income Tax Expense)
+        // is a non-cash accrual and must never create an operational expense row.
+        const isDirectorRemuneration = contraAccount.code === DIRECTOR_REMUNERATION_CODE;
+        const isNonCashIncomeTax = contraAccount.code === INCOME_TAX_EXPENSE_CODE;
+
         let expenseId: string | undefined;
-        if (!isInflow && contraAccount.type === 'expense') {
+        if (!isInflow && contraAccount.type === 'expense' && !isNonCashIncomeTax) {
           expenseId = randomUUID();
           await tx.insert(expenses).values({
             id: expenseId,
             date: data.statementDate,
             divisionId: resolvedDivisionId!,
-            category: line.expenseCategory?.trim() || contraAccount.name,
+            category: isDirectorRemuneration
+              ? DIRECTOR_SALARY_EXPENSE_CATEGORY
+              : line.expenseCategory?.trim() || contraAccount.name,
             description: desc,
             amount: absAmount.toFixed(2),
           });

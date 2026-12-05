@@ -2,6 +2,7 @@ import { db } from '../client';
 import { divisions } from '../schema/index';
 import { sql, eq, asc } from 'drizzle-orm';
 import { GL_CUTOVER_DATE } from './accounting';
+import { operatingExpensesSubquery } from './general';
 
 export type DivisionRow = {
   id: string;
@@ -59,7 +60,8 @@ export async function getAllDivisions(): Promise<{ id: string; name: string }[]>
  */
 export async function getDivisionsWithStats(): Promise<DivisionRow[]> {
   const result = await db.execute(sql`
-    WITH accrual_rev AS (${divisionAccrualRevenueSubquery()})
+    WITH accrual_rev AS (${divisionAccrualRevenueSubquery()}),
+    opex AS (${operatingExpensesSubquery()})
     SELECT
       d.id,
       d.name,
@@ -84,8 +86,7 @@ export async function getDivisionsWithStats(): Promise<DivisionRow[]> {
     ) i ON i.division_id = d.id
     LEFT JOIN (
       SELECT division_id, SUM(amount) AS total_expenses
-      FROM expenses
-      WHERE LOWER(COALESCE(category, '')) <> 'director salary'
+      FROM opex
       GROUP BY division_id
     ) e ON e.division_id = d.id
     LEFT JOIN (
@@ -138,7 +139,8 @@ export async function getDivisionsWithStats(): Promise<DivisionRow[]> {
  */
 export async function getDivisionWithStatsById(id: string): Promise<DivisionRow | null> {
   const result = await db.execute(sql`
-    WITH accrual_rev AS (${divisionAccrualRevenueSubquery()})
+    WITH accrual_rev AS (${divisionAccrualRevenueSubquery()}),
+    opex AS (${operatingExpensesSubquery()})
     SELECT
       d.id,
       d.name,
@@ -165,8 +167,8 @@ export async function getDivisionWithStatsById(id: string): Promise<DivisionRow 
     ) i ON i.division_id = d.id
     LEFT JOIN (
       SELECT division_id, SUM(amount) AS total_expenses
-      FROM expenses
-      WHERE division_id = ${id} AND LOWER(COALESCE(category, '')) <> 'director salary'
+      FROM opex
+      WHERE division_id = ${id}
       GROUP BY division_id
     ) e ON e.division_id = d.id
     LEFT JOIN (
