@@ -28,7 +28,7 @@ vi.mock('@pmg/db', () => ({
   getReconciliationForPeriod: vi.fn().mockResolvedValue({
     period: '2026-03',
     chequeRecord: { status: 'reconciled' },
-    savingsRecord: null,
+    savingsRecord: { status: 'reconciled' },
     taxReserveRecord: null,
     isChequeReconciled: true,
     isSavingsReconciled: true,
@@ -73,7 +73,7 @@ describe('Accounting Month Lifecycle Actions', () => {
     vi.mocked(getReconciliationForPeriod).mockResolvedValue({
       period: '2026-03',
       chequeRecord: { status: 'reconciled' } as any,
-      savingsRecord: null,
+      savingsRecord: { status: 'reconciled' } as any,
       taxReserveRecord: null,
       isChequeReconciled: true,
       isSavingsReconciled: true,
@@ -109,6 +109,25 @@ describe('Accounting Month Lifecycle Actions', () => {
         taxReserveRecord: null,
         isChequeReconciled: false,
         isSavingsReconciled: true,
+        isFullyReconciled: false,
+      });
+
+      const res = await closeMonth('2026-03');
+      expect(res).toHaveProperty('error');
+      expect((res as { error: string }).error).toContain('Bank Reconciliation');
+      expect(insertSnapshot).not.toHaveBeenCalled();
+      expect(closePeriod).not.toHaveBeenCalled();
+    });
+
+    it('blocks closing a past month when the savings-account reconciliation is missing', async () => {
+      vi.mocked(getSnapshotByPeriod).mockResolvedValue(null);
+      vi.mocked(getReconciliationForPeriod).mockResolvedValue({
+        period: '2026-03',
+        chequeRecord: { status: 'reconciled' } as any,
+        savingsRecord: null,
+        taxReserveRecord: null,
+        isChequeReconciled: true,
+        isSavingsReconciled: false,
         isFullyReconciled: false,
       });
 
@@ -235,7 +254,7 @@ describe('Accounting Month Lifecycle Actions', () => {
       }
     });
 
-    it('skips unreconciled periods and sends an email notification via Resend', async () => {
+    it('skips periods whose savings account is unreconciled and sends an email notification via Resend', async () => {
       vi.useFakeTimers();
       const prevResendKey = process.env.PMG_RESEND_API_KEY;
       process.env.PMG_RESEND_API_KEY = 're_test_key';
@@ -246,11 +265,11 @@ describe('Accounting Month Lifecycle Actions', () => {
         vi.mocked(getSnapshotByPeriod).mockResolvedValue(null);
         vi.mocked(getReconciliationForPeriod).mockResolvedValue({
           period: '2026-03',
-          chequeRecord: null,
+          chequeRecord: { status: 'reconciled' } as any,
           savingsRecord: null,
           taxReserveRecord: null,
-          isChequeReconciled: false,
-          isSavingsReconciled: true,
+          isChequeReconciled: true,
+          isSavingsReconciled: false,
           isFullyReconciled: false,
         });
 

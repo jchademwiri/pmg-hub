@@ -221,6 +221,24 @@ describe('Accounting Audit Regressions (P0 & P1)', () => {
       expect(insertSnapshot).not.toHaveBeenCalled();
       expect(closePeriod).not.toHaveBeenCalled();
     });
+
+    it('refuses to close when only the savings-account reconciliation is missing', async () => {
+      mockEvaluatePreCloseChecks.mockResolvedValueOnce({
+        uncategorizedExpenses: 0,
+        draftInvoices: 0,
+        incomeTotal: 15000,
+        expenseTotal: 4000,
+        bankReconciled: false,
+        bankChequeStatus: 'reconciled',
+        blockers: ['ISO 9001 Bank Reconciliation is not completed for this period.'],
+      });
+
+      const res = await closeAccountingPeriod('2026-10');
+
+      expect(res.error).toContain('Bank Reconciliation');
+      expect(insertSnapshot).not.toHaveBeenCalled();
+      expect(closePeriod).not.toHaveBeenCalled();
+    });
   });
 
   describe('reopenAccountingPeriod', () => {
