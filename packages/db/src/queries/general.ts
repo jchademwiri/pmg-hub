@@ -64,9 +64,14 @@ function accrualRevenueSubquery() {
  * - Post-cutover (>= GL_CUTOVER_DATE): posted GL expense lines excluding 5120 (Director Rem) & 5160 (Income Tax)
  * - Pre-cutover (< GL_CUTOVER_DATE): `expenses` table excluding 'director salary'
  *
- * `label` carries a human-readable expense name for both halves (chart account
- * name post-cutover, operational category pre-cutover) so category breakdowns
- * can share this single source of truth instead of re-deriving the predicates.
+ * `label` carries the operational expense category for both halves so category
+ * breakdowns can share this single source of truth instead of re-deriving the
+ * predicates. Post-cutover GL lines resolve the label from the `expenses` row
+ * that created the journal entry (via journal_entries.source_id), which keeps
+ * the operational category names the reports already use — chart accounts are
+ * many-to-one (e.g. 5110 "Bank Charges" and 5140 "Miscellaneous Expense" each
+ * absorb several operational categories), so `ca.name` is only a fallback for
+ * entries with no linked expense row (depreciation, accruals, etc.).
  */
 export function operatingExpensesSubquery() {
   return sql`
@@ -74,10 +79,14 @@ export function operatingExpensesSubquery() {
       je.entry_date::date AS dt,
       je.division_id AS division_id,
       (COALESCE(jl.debit::numeric, 0) - COALESCE(jl.credit::numeric, 0)) AS amount,
-      ca.name AS label
+      COALESCE(NULLIF(TRIM(src_expense.category), ''), ca.name) AS label
     FROM journal_lines jl
     INNER JOIN journal_entries je ON je.id = jl.journal_entry_id
     INNER JOIN chart_accounts ca ON ca.id = jl.account_id
+    LEFT JOIN expenses src_expense
+      ON je.source_module = 'expense'
+     AND je.source_table  = 'expenses'
+     AND src_expense.id   = je.source_id
     WHERE je.status = 'posted'
       AND ca.type = 'expense'
       AND ca.code NOT IN ('5120', '5160')
@@ -449,9 +458,10 @@ export async function getPreviousYearYTDSummary(): Promise<PeriodSummary> {
 export async function getExpensesByCategoryForYear(
   year: number,
 ): Promise<{ category: string; total: number }[]> {
-  // Post-cutover rows are labelled by chart-account name, pre-cutover rows by the
-  // operational category, so the breakdown describes the exact same GL-first
-  // totals used by the P&L and Dashboard instead of the raw `expenses` table.
+  // Every row is labelled by its operational expense category (post-cutover rows
+  // resolve it from the originating `expenses` row, with the chart-account name
+  // only as a fallback), so the breakdown describes the exact same GL-first
+  // totals used by the P&L and Dashboard without renaming categories.
   const result = await db.execute(sql`
     WITH opex AS (${operatingExpensesSubquery()})
     SELECT label AS category, COALESCE(SUM(amount), 0) AS total
