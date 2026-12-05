@@ -17,6 +17,7 @@
     "db:backfill-public-documents": "bun src/backfill-public-documents.ts",
     "db:cleanup-synthetic-credit-income": "bun src/cleanup-synthetic-credit-income.ts",
     "db:backfill-snapshots-accrual": "bun src/backfill-snapshots-accrual.ts",
+    "db:backfill-reconciliation-expenses": "bun src/backfill-reconciliation-expenses.ts",
     "db:check": "bun src/db-check.ts",
     "check-types": "tsc --noEmit",
     "test": "vitest run"

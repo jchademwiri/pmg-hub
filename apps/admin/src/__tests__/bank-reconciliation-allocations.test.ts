@@ -34,6 +34,22 @@ const { state, mockDb, mockGetTrialBalance, mockUpsertBankRecon, mockEnsureOpenP
           isActive: true,
           isPostingAccount: true,
         },
+        {
+          id: 'acct-5120',
+          code: '5120',
+          name: "Director's Remuneration",
+          type: 'expense',
+          isActive: true,
+          isPostingAccount: true,
+        },
+        {
+          id: 'acct-5160',
+          code: '5160',
+          name: 'Income Tax Expense',
+          type: 'expense',
+          isActive: true,
+          isPostingAccount: true,
+        },
       ],
       divisions: [{ id: 'div-pmg', name: 'Playhouse Media Group' }],
       expenseInserts: [] as any[],
@@ -427,5 +443,60 @@ describe('Split-Allocation Bank Reconciliation Actions', () => {
     expect(state.reconUpserts).toHaveLength(1);
     expect(state.reconConflictUpdates).toHaveLength(1);
     expect(state.reconConflictUpdates[0]?.set).not.toHaveProperty('adjustmentJournalId');
+  });
+
+  it("mirrors 5120 allocations with the canonical 'Director Salary' category", async () => {
+    const res = await finalizeBankReconciliation({
+      period: '2026-12',
+      accountCode: '1010',
+      statementDate: '2026-12-02',
+      statementBalance: 25000,
+      allocations: [
+        {
+          id: 'line-1',
+          accountCode: '5120',
+          amount: 21006,
+          direction: 'outflow',
+          description: "Director's monthly remuneration",
+          // A free-text category must never override the canonical one, otherwise
+          // OpEx/division aggregates (which filter on 'Director Salary') count it.
+          expenseCategory: 'Staff Costs',
+        },
+      ],
+    });
+
+    expect(res).toEqual({ status: 'reconciled', entryCount: 1 });
+    expect(state.expenseInserts).toHaveLength(1);
+    expect(state.expenseInserts[0]).toMatchObject({
+      category: 'Director Salary',
+      amount: '21006.00',
+    });
+    expect(state.journalEntryInserts[0].sourceModule).toBe('expense');
+  });
+
+  it('never mirrors non-cash 5160 allocations into the operational expenses table', async () => {
+    const res = await finalizeBankReconciliation({
+      period: '2026-12',
+      accountCode: '1010',
+      statementDate: '2026-12-02',
+      statementBalance: 25000,
+      allocations: [
+        {
+          id: 'line-1',
+          accountCode: '5160',
+          amount: 21006,
+          direction: 'outflow',
+          description: 'Provisional tax / IRP6 payment to SARS',
+        },
+      ],
+    });
+
+    expect(res).toEqual({ status: 'reconciled', entryCount: 1 });
+    expect(state.expenseInserts).toHaveLength(0);
+    expect(state.journalEntryInserts).toHaveLength(1);
+    expect(state.journalEntryInserts[0].sourceModule).toBe('banking');
+    expect(state.journalEntryInserts[0].sourceTable).toBeNull();
+    // The GL legs still post: Dr 5160 / Cr 1010
+    expect(state.journalLineInserts).toHaveLength(2);
   });
 });
