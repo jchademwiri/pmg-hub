@@ -1,7 +1,13 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+
+const { mockCheckRateLimit } = vi.hoisted(() => ({ mockCheckRateLimit: vi.fn() }));
+vi.mock('@/lib/rate-limit', () => ({
+  checkRateLimit: mockCheckRateLimit,
+  getClientIp: vi.fn().mockResolvedValue('127.0.0.1'),
+}));
 vi.mock('@/lib/auth', () => ({
   getSessionOrRedirect: vi.fn().mockResolvedValue({ user: { id: 'admin-1', role: 'admin' } }),
   requireRole: vi.fn().mockReturnValue(true),
@@ -82,8 +88,9 @@ vi.mock('@pmg/db', () => ({
 }));
 
 import { postInvoiceIssueJournalEntry, postPaymentJournalEntries } from '@/lib/accounting/posting';
-import { updateChartAccount } from '@/actions/accounting/journals';
+import { reopenAccountingPeriod, updateChartAccount } from '@/actions/accounting/journals';
 import { reopenMonth } from '@/actions/accounting/snapshots';
+import { deleteSnapshot } from '@pmg/db';
 
 describe('Accounting Audit Regressions (P0 & P1)', () => {
   beforeEach(() => {
@@ -142,6 +149,63 @@ describe('Accounting Audit Regressions (P0 & P1)', () => {
     expect(setPayload.name).toBe('Renamed Bank Account');
     expect('isActive' in setPayload).toBe(false);
     expect('isPostingAccount' in setPayload).toBe(false);
+  });
+
+  describe('reopenAccountingPeriod', () => {
+    const originalPassword = process.env.ADMIN_ACTION_PASSWORD;
+
+    beforeEach(() => {
+      process.env.ADMIN_ACTION_PASSWORD = 'test-admin-password';
+      mockCheckRateLimit.mockResolvedValue({ success: true, limit: 5, remaining: 4, reset: 0 });
+      mockReopenPeriod.mockReset();
+      vi.mocked(deleteSnapshot).mockReset();
+    });
+
+    afterEach(() => {
+      if (originalPassword === undefined) {
+        delete process.env.ADMIN_ACTION_PASSWORD;
+      } else {
+        process.env.ADMIN_ACTION_PASSWORD = originalPassword;
+      }
+    });
+
+    it('rejects a reopen that supplies no admin password', async () => {
+      const res = await reopenAccountingPeriod('2026-10', '');
+      expect(res).toEqual({ error: 'Admin password is required.' });
+      expect(mockReopenPeriod).not.toHaveBeenCalled();
+      expect(deleteSnapshot).not.toHaveBeenCalled();
+    });
+
+    it('rejects an incorrect admin password without touching the period or snapshot', async () => {
+      const res = await reopenAccountingPeriod('2026-10', 'wrong-password');
+      expect(res).toEqual({ error: 'Invalid admin password.' });
+      expect(mockReopenPeriod).not.toHaveBeenCalled();
+      expect(deleteSnapshot).not.toHaveBeenCalled();
+    });
+
+    it('shares the reopen rate-limit budget with reopenMonth', async () => {
+      mockCheckRateLimit.mockResolvedValue({ success: false, limit: 5, remaining: 0, reset: 0 });
+
+      const res = await reopenAccountingPeriod('2026-10', 'test-admin-password');
+      expect(res).toEqual({ error: 'Too many attempts. Please try again later.' });
+      expect(mockCheckRateLimit).toHaveBeenCalledWith('reopen-month:admin-1:127.0.0.1', 5, '15 m');
+      expect(mockReopenPeriod).not.toHaveBeenCalled();
+    });
+
+    it('fails closed when ADMIN_ACTION_PASSWORD is not configured', async () => {
+      delete process.env.ADMIN_ACTION_PASSWORD;
+
+      const res = await reopenAccountingPeriod('2026-10', 'anything');
+      expect(res.error).toContain('ADMIN_ACTION_PASSWORD');
+      expect(mockReopenPeriod).not.toHaveBeenCalled();
+    });
+
+    it('reopens the period and clears the stale snapshot', async () => {
+      const res = await reopenAccountingPeriod('2026-10', 'test-admin-password');
+      expect(res).toEqual({});
+      expect(mockReopenPeriod).toHaveBeenCalledWith('2026-10');
+      expect(deleteSnapshot).toHaveBeenCalledWith('2026-10');
+    });
   });
 
   it('FIX-05 (Snapshots): reopenMonth fails closed when ADMIN_ACTION_PASSWORD is not configured', async () => {

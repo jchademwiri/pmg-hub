@@ -2,7 +2,6 @@
 
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
-import crypto from 'node:crypto';
 import {
   getSnapshotByPeriod,
   getFinancialSummaryForPeriod,
@@ -15,8 +14,8 @@ import {
 import { getSASTParts } from '@/lib/format';
 import { getSessionOrRedirect } from '@/lib/auth';
 import { hasSessionRole } from '@/lib/roles';
-import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 import { evaluatePreCloseChecks, executeAutoClosePreviousMonth } from '@/lib/accounting/pre-close';
+import { authorizePeriodReopen } from '@/lib/accounting/reopen-guard';
 
 const periodSchema = z.string().regex(/^\d{4}-\d{2}$/);
 
@@ -126,26 +125,9 @@ export async function reopenMonth(
     return { error: 'Period must be YYYY-MM' };
   }
 
-  if (!adminPassword || typeof adminPassword !== 'string') {
-    return { error: 'Admin password is required.' };
-  }
-
-  const ip = await getClientIp().catch(() => 'unknown');
-  const limitRes = await checkRateLimit(`reopen-month:${session.user.id}:${ip}`, 5, '15 m');
-  if (!limitRes.success) {
-    return { error: 'Too many attempts. Please try again later.' };
-  }
-
-  const configuredPassword = process.env.ADMIN_ACTION_PASSWORD?.trim();
-  if (!configuredPassword) {
-    return { error: 'ADMIN_ACTION_PASSWORD is not configured on the server.' };
-  }
-
-  const expectedBuf = Buffer.from(configuredPassword);
-  const actualBuf = Buffer.from(adminPassword);
-
-  if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
-    return { error: 'Invalid admin password.' };
+  const auth = await authorizePeriodReopen(session.user.id, period, adminPassword);
+  if (auth.error) {
+    return { error: auth.error };
   }
 
   try {

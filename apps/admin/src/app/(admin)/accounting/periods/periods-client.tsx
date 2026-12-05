@@ -15,12 +15,13 @@ import {
 import { fmtDateTime, fmtMonthYear } from '@/lib/format';
 import { toast } from 'sonner';
 import type { AccountingPeriodWithNames } from '@pmg/db';
+import { ReopenMonthDialog } from '@/components/insights/reopen-month-dialog';
 
 interface PeriodsClientProps {
   periods: AccountingPeriodWithNames[];
   closeAction: (period: string) => Promise<{ error?: string }>;
   lockAction: (period: string) => Promise<{ error?: string }>;
-  reopenAction: (period: string) => Promise<{ error?: string }>;
+  reopenAction: (period: string, adminPassword: string) => Promise<{ error?: string }>;
 }
 
 const STATUS_STYLES: Record<string, string> = {
@@ -37,9 +38,10 @@ export function PeriodsClient({
 }: PeriodsClientProps) {
   const router = useRouter();
   const [processing, setProcessing] = React.useState<string | null>(null);
+  const [reopenTarget, setReopenTarget] = React.useState<string | null>(null);
 
-  async function handleAction(action: 'close' | 'lock' | 'reopen', period: string) {
-    const labels = { close: 'Close', lock: 'Lock', reopen: 'Reopen' };
+  async function handleAction(action: 'close' | 'lock', period: string) {
+    const labels = { close: 'Close', lock: 'Lock' };
     if (
       action === 'lock' &&
       !confirm(`Permanently lock period ${fmtMonthYear(period)}? This cannot be undone.`)
@@ -47,18 +49,13 @@ export function PeriodsClient({
       return;
 
     setProcessing(period);
-    let result: { error?: string };
-    if (action === 'close') result = await closeAction(period);
-    else if (action === 'lock') result = await lockAction(period);
-    else result = await reopenAction(period);
+    const result = action === 'close' ? await closeAction(period) : await lockAction(period);
     setProcessing(null);
 
     if (result.error) {
       toast.error(result.error);
     } else {
-      toast.success(
-        `Period ${fmtMonthYear(period)} ${action === 'close' ? 'closed' : action === 'lock' ? 'locked' : 'reopened'}`,
-      );
+      toast.success(`Period ${fmtMonthYear(period)} ${action === 'close' ? 'closed' : 'locked'}`);
       router.refresh();
     }
   }
@@ -122,7 +119,7 @@ export function PeriodsClient({
                         <Button
                           variant="ghost"
                           size="icon-sm"
-                          onClick={() => handleAction('reopen', period.period)}
+                          onClick={() => setReopenTarget(period.period)}
                           disabled={processing === period.period}
                           title="Reopen period"
                         >
@@ -148,6 +145,18 @@ export function PeriodsClient({
             ))}
           </TableBody>
         </Table>
+      )}
+
+      {reopenTarget && (
+        <ReopenMonthDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setReopenTarget(null);
+          }}
+          period={reopenTarget}
+          periodLabel={fmtMonthYear(reopenTarget)}
+          action={reopenAction}
+        />
       )}
     </div>
   );

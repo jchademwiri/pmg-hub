@@ -23,6 +23,8 @@ interface ReopenMonthDialogProps {
   onOpenChange: (open: boolean) => void;
   period: string;
   periodLabel: string;
+  /** Server action to call. Defaults to the insights/snapshots action. */
+  action?: (period: string, adminPassword: string) => Promise<{ error?: string }>;
 }
 
 export function ReopenMonthDialog({
@@ -30,6 +32,7 @@ export function ReopenMonthDialog({
   onOpenChange,
   period,
   periodLabel,
+  action = reopenMonth,
 }: ReopenMonthDialogProps) {
   const router = useRouter();
   const [password, setPassword] = useState('');
@@ -53,7 +56,7 @@ export function ReopenMonthDialog({
 
     setError(null);
     startTransition(async () => {
-      const result = await reopenMonth(period, password);
+      const result = await action(period, password);
       if (result.error) {
         setError(result.error);
         toast.error(result.error);
