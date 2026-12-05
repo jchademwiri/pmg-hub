@@ -490,7 +490,7 @@ export function BankReconciliationDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto">
         <form onSubmit={handleFinalizeSubmit}>
           <DialogHeader>
             <DialogTitle>
@@ -505,7 +505,7 @@ export function BankReconciliationDialog({
 
           <div className="grid gap-4 py-4">
             {/* Statement metadata */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field>
                 <FieldLabel htmlFor="rec-account">Bank Account</FieldLabel>
                 <Select
@@ -578,7 +578,7 @@ export function BankReconciliationDialog({
 
             {/* Balance & Variance Tracker */}
             <div className="rounded-lg border bg-muted/40 p-3.5 text-xs space-y-2">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <p className="text-muted-foreground">Book Balance ({recDate})</p>
                   <p className="font-semibold tabular-nums text-sm flex items-center gap-1.5">
