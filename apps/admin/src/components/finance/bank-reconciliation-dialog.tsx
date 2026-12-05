@@ -490,7 +490,7 @@ export function BankReconciliationDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-      <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="w-[calc(100vw-2rem)] max-w-3xl max-h-[90vh] overflow-y-auto">
         <form onSubmit={handleFinalizeSubmit}>
           <DialogHeader>
             <DialogTitle>
@@ -932,12 +932,13 @@ export function BankReconciliationDialog({
             </Field>
           </div>
 
-          <DialogFooter className="flex-wrap gap-2">
+          <DialogFooter className="grid grid-cols-2 gap-2 pt-4 sm:flex sm:flex-wrap sm:justify-end">
             <Button
               type="button"
               variant="outline"
               disabled={isPending}
               onClick={() => handleDialogOpenChange(false)}
+              className="w-full sm:w-auto"
             >
               Cancel
             </Button>
@@ -946,13 +947,26 @@ export function BankReconciliationDialog({
               variant="secondary"
               disabled={isPending || !hasValidStatement || !periodMatchesDate || hasInvalidTarget}
               onClick={handleSaveDraft}
-              className="gap-1.5"
+              aria-label="Save Progress & Resume Later"
+              className="w-full gap-1.5 sm:w-auto"
             >
               <Save className="h-3.5 w-3.5" />
-              Save Progress &amp; Resume Later
+              Save <span className="hidden sm:inline">Progress &amp; Resume Later</span>
+              <span className="sm:hidden">draft</span>
             </Button>
-            <Button type="submit" disabled={!canFinalize}>
-              {isPending ? 'Posting…' : 'Finalize & Post Reconciliation'}
+            <Button
+              type="submit"
+              disabled={!canFinalize}
+              aria-label="Finalize & Post Reconciliation"
+              className="col-span-2 w-full sm:col-auto sm:w-auto"
+            >
+              {isPending ? (
+                'Posting…'
+              ) : (
+                <>
+                  Finalize <span className="hidden sm:inline">&amp; Post Reconciliation</span>
+                </>
+              )}
             </Button>
           </DialogFooter>
         </form>
