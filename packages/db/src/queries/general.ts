@@ -60,6 +60,22 @@ function accrualRevenueSubquery() {
 }
 
 /**
+ * Labels for GL-only postings that never have an operational `expenses` row:
+ * bad-debt write-offs post from billing/invoices and depreciation posts from the
+ * annual run, so there is no category to inherit. These are the labels the rest
+ * of the UI already uses for those lines (e.g. the division "Bad Debt" metric).
+ */
+const GL_ONLY_EXPENSE_LABELS: Record<string, string> = {
+  '5150': 'Bad Debt',
+  '5170': 'Depreciation',
+};
+
+const GL_ONLY_EXPENSE_LABEL_CASE = sql.join(
+  Object.entries(GL_ONLY_EXPENSE_LABELS).map(([code, label]) => sql`WHEN ${code} THEN ${label}`),
+  sql` `,
+);
+
+/**
  * Hybrid Operating Expenses UNION ALL subquery:
  * - Post-cutover (>= GL_CUTOVER_DATE): posted GL expense lines excluding 5120 (Director Rem) & 5160 (Income Tax)
  * - Pre-cutover (< GL_CUTOVER_DATE): `expenses` table excluding 'director salary'
@@ -70,8 +86,12 @@ function accrualRevenueSubquery() {
  * that created the journal entry (via journal_entries.source_id), which keeps
  * the operational category names the reports already use — chart accounts are
  * many-to-one (e.g. 5110 "Bank Charges" and 5140 "Miscellaneous Expense" each
- * absorb several operational categories), so `ca.name` is only a fallback for
- * entries with no linked expense row (depreciation, accruals, etc.).
+ * absorb several operational categories).
+ *
+ * The join deliberately keys on `source_table` alone rather than
+ * `source_module = 'expense'`: entries posted before that module convention was
+ * standardised (and any future caller that uses another module name) still
+ * point at the right `expenses` row, so their operational category survives.
  */
 export function operatingExpensesSubquery() {
   return sql`
@@ -79,14 +99,16 @@ export function operatingExpensesSubquery() {
       je.entry_date::date AS dt,
       je.division_id AS division_id,
       (COALESCE(jl.debit::numeric, 0) - COALESCE(jl.credit::numeric, 0)) AS amount,
-      COALESCE(NULLIF(TRIM(src_expense.category), ''), ca.name) AS label
+      COALESCE(
+        NULLIF(TRIM(src_expense.category), ''),
+        CASE ca.code ${GL_ONLY_EXPENSE_LABEL_CASE} ELSE ca.name END
+      ) AS label
     FROM journal_lines jl
     INNER JOIN journal_entries je ON je.id = jl.journal_entry_id
     INNER JOIN chart_accounts ca ON ca.id = jl.account_id
     LEFT JOIN expenses src_expense
-      ON je.source_module = 'expense'
-     AND je.source_table  = 'expenses'
-     AND src_expense.id   = je.source_id
+      ON je.source_table = 'expenses'
+     AND src_expense.id  = je.source_id
     WHERE je.status = 'posted'
       AND ca.type = 'expense'
       AND ca.code NOT IN ('5120', '5160')
