@@ -22,11 +22,15 @@ export async function evaluatePreCloseChecks(period: string) {
   ]);
 
   const blockers: string[] = [];
-  if (!recon.isFullyReconciled) {
+  for (const account of [
+    { label: '1010 Cheque Account', record: recon.chequeRecord },
+    { label: '1020 Savings Account', record: recon.savingsRecord },
+  ]) {
+    if (account.record?.status === 'reconciled') continue;
     blockers.push(
-      recon.chequeRecord?.status === 'variance'
-        ? 'Bank reconciliation has an unresolved variance.'
-        : 'ISO 9001 Bank Reconciliation is not completed for this period.',
+      account.record?.status === 'variance'
+        ? `${account.label} has an unresolved bank reconciliation variance.`
+        : `${account.label} bank statement has not been reconciled for this period.`,
     );
   }
   if (uncategorizedExpenses > 0) {
@@ -46,6 +50,7 @@ export async function evaluatePreCloseChecks(period: string) {
     expenseTotal: totals.expenses,
     bankReconciled: recon.isFullyReconciled,
     bankChequeStatus: recon.chequeRecord?.status ?? 'missing',
+    bankSavingsStatus: recon.savingsRecord?.status ?? 'missing',
     blockers,
   };
 }

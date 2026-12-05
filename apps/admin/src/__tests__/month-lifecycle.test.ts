@@ -100,7 +100,7 @@ describe('Accounting Month Lifecycle Actions', () => {
       );
     });
 
-    it('blocks closing a past month if ISO 9001 Bank Reconciliation is not completed', async () => {
+    it('blocks closing a past month and names both unreconciled accounts', async () => {
       vi.mocked(getSnapshotByPeriod).mockResolvedValue(null);
       vi.mocked(getReconciliationForPeriod).mockResolvedValue({
         period: '2026-03',
@@ -108,13 +108,14 @@ describe('Accounting Month Lifecycle Actions', () => {
         savingsRecord: null,
         taxReserveRecord: null,
         isChequeReconciled: false,
-        isSavingsReconciled: true,
+        isSavingsReconciled: false,
         isFullyReconciled: false,
       });
 
       const res = await closeMonth('2026-03');
       expect(res).toHaveProperty('error');
-      expect((res as { error: string }).error).toContain('Bank Reconciliation');
+      expect((res as { error: string }).error).toContain('1010 Cheque Account');
+      expect((res as { error: string }).error).toContain('1020 Savings Account');
       expect(insertSnapshot).not.toHaveBeenCalled();
       expect(closePeriod).not.toHaveBeenCalled();
     });
@@ -133,7 +134,29 @@ describe('Accounting Month Lifecycle Actions', () => {
 
       const res = await closeMonth('2026-03');
       expect(res).toHaveProperty('error');
-      expect((res as { error: string }).error).toContain('Bank Reconciliation');
+      expect((res as { error: string }).error).toContain('1020 Savings Account');
+      expect((res as { error: string }).error).not.toContain('1010 Cheque Account');
+      expect(insertSnapshot).not.toHaveBeenCalled();
+      expect(closePeriod).not.toHaveBeenCalled();
+    });
+
+    it('names the cheque account when its reconciliation has a variance', async () => {
+      vi.mocked(getSnapshotByPeriod).mockResolvedValue(null);
+      vi.mocked(getReconciliationForPeriod).mockResolvedValue({
+        period: '2026-03',
+        chequeRecord: { status: 'variance' } as any,
+        savingsRecord: { status: 'reconciled' } as any,
+        taxReserveRecord: null,
+        isChequeReconciled: false,
+        isSavingsReconciled: true,
+        isFullyReconciled: false,
+      });
+
+      const res = await closeMonth('2026-03');
+      expect((res as { error: string }).error).toContain(
+        '1010 Cheque Account has an unresolved bank reconciliation variance.',
+      );
+      expect((res as { error: string }).error).not.toContain('1020 Savings Account');
       expect(insertSnapshot).not.toHaveBeenCalled();
       expect(closePeriod).not.toHaveBeenCalled();
     });
@@ -278,7 +301,7 @@ describe('Accounting Month Lifecycle Actions', () => {
         expect(res.closed).toEqual([]);
         expect(res.skipped).toHaveLength(1);
         expect(res.skipped[0].period).toBe('2026-03');
-        expect(res.skipped[0].blockers[0]).toContain('Bank Reconciliation');
+        expect(res.skipped[0].blockers[0]).toContain('1020 Savings Account');
         expect(insertSnapshot).not.toHaveBeenCalled();
         expect(closePeriod).not.toHaveBeenCalled();
 

@@ -29,6 +29,7 @@ interface PreCloseChecks {
   expenseTotal: number;
   bankReconciled?: boolean;
   bankChequeStatus?: string;
+  bankSavingsStatus?: string;
 }
 
 interface CloseMonthWizardProps {
@@ -47,6 +48,12 @@ interface CloseMonthWizardProps {
 
 type AmountTone =
   'default' | 'revenue' | 'expense' | 'positive' | 'negative' | 'share' | 'allocation';
+
+function bankAccountIssue(label: string, status?: string) {
+  return status === 'variance'
+    ? `${label} has an unresolved variance. Clear it in Banking & Recon.`
+    : `${label} bank statement has not been reconciled for this period yet.`;
+}
 
 function amountToneClass(tone: AmountTone) {
   return cn(
@@ -257,10 +264,17 @@ function ChecksAndConfirm({
           label: 'ISO 9001 Bank Reconciliation',
           detail:
             checks.bankReconciled === true
-              ? '1010 Cheque Account is reconciled to R0.00 variance for this period.'
-              : checks.bankChequeStatus === 'variance'
-                ? 'Bank reconciliation has an unresolved variance. Clear it in Banking & Recon.'
-                : 'Bank statement has not been reconciled for this period yet.',
+              ? '1010 Cheque Account and 1020 Savings Account are reconciled to R0.00 variance for this period.'
+              : [
+                  checks.bankChequeStatus === 'reconciled'
+                    ? null
+                    : bankAccountIssue('1010 Cheque Account', checks.bankChequeStatus),
+                  checks.bankSavingsStatus === 'reconciled'
+                    ? null
+                    : bankAccountIssue('1020 Savings Account', checks.bankSavingsStatus),
+                ]
+                  .filter(Boolean)
+                  .join(' '),
           passed: checks.bankReconciled === true,
           actionHref: checks.bankReconciled === true ? undefined : '/finance/banking',
           actionLabel: checks.bankReconciled === true ? undefined : 'Reconcile now →',

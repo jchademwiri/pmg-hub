@@ -212,12 +212,12 @@ describe('Accounting Audit Regressions (P0 & P1)', () => {
         expenseTotal: 0,
         bankReconciled: false,
         bankChequeStatus: 'missing',
-        blockers: ['ISO 9001 Bank Reconciliation is not completed for this period.'],
+        blockers: ['1010 Cheque Account bank statement has not been reconciled for this period.'],
       });
 
       const res = await closeAccountingPeriod('2026-10');
 
-      expect(res.error).toContain('Bank Reconciliation');
+      expect(res.error).toContain('1010 Cheque Account');
       expect(insertSnapshot).not.toHaveBeenCalled();
       expect(closePeriod).not.toHaveBeenCalled();
     });
@@ -230,12 +230,12 @@ describe('Accounting Audit Regressions (P0 & P1)', () => {
         expenseTotal: 4000,
         bankReconciled: false,
         bankChequeStatus: 'reconciled',
-        blockers: ['ISO 9001 Bank Reconciliation is not completed for this period.'],
+        blockers: ['1020 Savings Account bank statement has not been reconciled for this period.'],
       });
 
       const res = await closeAccountingPeriod('2026-10');
 
-      expect(res.error).toContain('Bank Reconciliation');
+      expect(res.error).toContain('1020 Savings Account');
       expect(insertSnapshot).not.toHaveBeenCalled();
       expect(closePeriod).not.toHaveBeenCalled();
     });

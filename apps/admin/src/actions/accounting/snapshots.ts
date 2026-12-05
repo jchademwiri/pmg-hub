@@ -48,6 +48,7 @@ export async function runPreCloseChecks(period: string): Promise<{
   expenseTotal: number;
   bankReconciled: boolean;
   bankChequeStatus: string;
+  bankSavingsStatus: string;
 }> {
   await getSessionOrRedirect();
   const res = await evaluatePreCloseChecks(period);
@@ -58,6 +59,7 @@ export async function runPreCloseChecks(period: string): Promise<{
     expenseTotal: res.expenseTotal,
     bankReconciled: res.bankReconciled,
     bankChequeStatus: res.bankChequeStatus,
+    bankSavingsStatus: res.bankSavingsStatus,
   };
 }
 
