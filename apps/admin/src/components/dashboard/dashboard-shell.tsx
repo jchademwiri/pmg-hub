@@ -80,7 +80,8 @@ export function DashboardShell({
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const activeTab = (searchParams.get('tab') as Tab) || 'current';
+  const tabParam = searchParams.get('tab');
+  const activeTab: Tab = tabParam === 'previous' || tabParam === 'ytd' ? tabParam : 'current';
 
   const handleTabChange = (val: string) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -228,7 +229,7 @@ export function DashboardShell({
       </section>
 
       {/* ── Row 4: Sales, receipts, and expenses budget chart ── */}
-      <div className="w-full hidden md:block">
+      <div className="w-full">
         <DivisionAreaChart
           data={budgetChartSeries}
           seriesByYear={budgetChartSeriesByYear}

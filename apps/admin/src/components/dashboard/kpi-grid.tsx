@@ -161,7 +161,7 @@ function KpiCard({
       <CardContent className="flex flex-col items-start gap-2 pt-0.5 w-full xl:flex-row xl:items-end xl:justify-between xl:gap-1.5">
         <div className="flex flex-col gap-0.5 min-w-0 w-full xl:w-auto">
           <p
-            className={`${valueClass} text-base sm:text-lg lg:text-xl xl:text-2xl font-bold tabular-nums tracking-tight whitespace-nowrap`}
+            className={`${valueClass} text-base sm:text-lg lg:text-xl 2xl:text-2xl font-bold tabular-nums tracking-tight whitespace-nowrap`}
           >
             {formatZAR(value)}
           </p>

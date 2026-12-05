@@ -18,6 +18,8 @@ vi.mock('@/components/ui/chart', () => ({
   ChartContainer: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="chart-container">{children}</div>
   ),
+  ChartLegend: () => null,
+  ChartLegendContent: () => null,
   ChartTooltip: () => null,
   ChartTooltipContent: () => null,
 }));

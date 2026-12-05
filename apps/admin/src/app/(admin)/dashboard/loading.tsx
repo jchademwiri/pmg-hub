@@ -21,9 +21,6 @@ export default function DashboardLoading() {
         ))}
       </div>
 
-      {/* Project schedule */}
-      <Skeleton className="h-32 w-full rounded-xl" />
-
       {/* Aging grid */}
       <div className="hidden md:grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
         {Array.from({ length: 5 }).map((_, i) => (
@@ -32,16 +29,10 @@ export default function DashboardLoading() {
       </div>
 
       {/* Revenue chart */}
-      <Skeleton className="hidden md:block h-80 w-full rounded-xl" />
+      <Skeleton className="h-80 w-full rounded-xl" />
 
-      {/* Revenue by division + leads */}
-      <div className="hidden md:grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Skeleton className="h-64 rounded-xl" />
-        <Skeleton className="h-64 rounded-xl" />
-      </div>
-
-      {/* Expense breakdown */}
-      <Skeleton className="hidden md:block h-40 w-full rounded-xl" />
+      {/* Division breakdown */}
+      <Skeleton className="h-64 w-full rounded-xl" />
     </div>
   );
 }

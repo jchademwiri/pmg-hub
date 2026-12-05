@@ -99,7 +99,7 @@ export function AgingReportGrid({ data = [] }: AgingReportGridProps) {
                 </CardHeader>
                 <CardContent className="pb-4 pt-1 px-4 space-y-1">
                   <p
-                    className={`text-2xl font-bold tabular-nums tracking-tight ${hasTotal ? theme.colorClass : 'text-muted-foreground/40'}`}
+                    className={`text-base font-bold tabular-nums tracking-tight xl:text-xl ${hasTotal ? theme.colorClass : 'text-muted-foreground/40'}`}
                   >
                     {formatZAR(r.total)}
                   </p>
